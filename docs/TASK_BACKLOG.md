@@ -356,13 +356,13 @@
 
 **Goal:** Deliver a controlled AI assistant that proposes and configures approved platform capabilities.
 
-### [ ] VO-050 — Create provider-neutral AI gateway
+### [x] VO-050 — Create provider-neutral AI gateway
 
 **Scope:** Create model adapter interface, request budgets, timeouts, retries, fallback routing, usage/cost logging and redaction.
 
 **Acceptance:** Providers can be swapped by config; timeout/failure tests pass; secrets stay server-side.
 
-**Status:** `NOT_STARTED`
+**Status:** `DONE`
 
 ### [ ] VO-051 — Version Vya persona, prompts and evaluation set
 

@@ -17,13 +17,16 @@ import process from "node:process";
 
 console.log("[build] Executing Next.js production build...");
 
-// 1. Run Next.js production build with standalone mode enabled
+// 1. Run Next.js production build (standalone mode enabled on Linux / CI)
 const nextBin = path.resolve("node_modules/next/dist/bin/next");
+const isWindows = process.platform === "win32";
+const enableStandalone = !isWindows || process.env.BUILD_STANDALONE === "true";
+
 const nextResult = spawnSync(process.execPath, [nextBin, "build"], {
   stdio: "inherit",
   env: {
     ...process.env,
-    NEXT_PRIVATE_STANDALONE: "true",
+    ...(enableStandalone ? { NEXT_PRIVATE_STANDALONE: "true" } : {}),
   },
 });
 

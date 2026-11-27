@@ -1,10 +1,54 @@
 # VyapOne Build Progress
 
-**Current phase:** P4 — Website engine, templates and publishing (`COMPLETE`)  
-**Completed tasks:** VO-000, VO-001, VO-002, VO-003, VO-004, VO-005, VO-006, VO-010, VO-011, VO-012, VO-013, VO-014, VO-015, VO-016, VO-017, VO-018, VO-019, VO-020, VO-021, VO-022, VO-023, VO-024, VO-025, VO-026, VO-027, VO-028, VO-030, VO-031, VO-032, VO-033, VO-034, VO-040, VO-041, VO-042, VO-043, VO-044, VO-045, VO-046, VO-047, VO-048, VO-049  
-**Latest task:** CLOUD-013 — Storefront Website Editor & Blocks Layout Utility Stylesheet  
-**Next task:** Trigger Cloudflare Workers Build verification on GitHub / Operator staging setup & VO-050 handoff  
-**Project status:** EDITOR STYLING REMEDIATED / CLOUDFLARE BUILD DEPLOYED / DEPLOYMENT REMAINS NO-GO PENDING VERIFICATION
+**Current phase:** P5 — Vya AI gateway and website builder (`IN_PROGRESS`)  
+**Completed tasks:** VO-000, VO-001, VO-002, VO-003, VO-004, VO-005, VO-006, VO-010, VO-011, VO-012, VO-013, VO-014, VO-015, VO-016, VO-017, VO-018, VO-019, VO-020, VO-021, VO-022, VO-023, VO-024, VO-025, VO-026, VO-027, VO-028, VO-030, VO-031, VO-032, VO-033, VO-034, VO-040, VO-041, VO-042, VO-043, VO-044, VO-045, VO-046, VO-047, VO-048, VO-049, VO-050  
+**Latest task:** VO-050 — Create Provider-Neutral AI Gateway  
+**Next task:** VO-051 — Version Vya persona, prompts and evaluation set  
+**Project status:** AI GATEWAY COMPLETED / 49 UNIT TESTS PASSING / BUILD PASSING
+
+## Task Report: VO-050 — Create Provider-Neutral AI Gateway
+
+- **Summary:** Implemented the centralized, server-side, provider-neutral AI gateway adhering strictly to PRD FINAL §6.8, §15.5, §16, §17.3 and ADR-007.
+  1. Strongly typed request and response contracts for all seven job types (`chat`, `site_plan`, `copy`, `classify`, `summarize`, `extract_from_image`, `translate`) with Zod schema validation.
+  2. Provider adapters for Anthropic (`claude-3-5-sonnet-latest`, `claude-3-5-haiku-latest`), Google Gemini (`gemini-1.5-flash`, `gemini-1.5-flash-8b`, `gemini-2.0-flash`), and Mock adapter for deterministic zero-credential unit testing.
+  3. Intelligent routing engine mapping job types to primary models (heavy creative tasks to Claude Sonnet; lightweight fast tasks to Gemini Flash / Flash-Lite; multimodal vision tasks to Gemini Flash) with bounded transient retries and automatic transparent failover.
+  4. Resilience safeguards with independent Circuit Breakers per provider (`CLOSED` -> `OPEN` on failure threshold -> `HALF_OPEN` canary probe -> `CLOSED` on recovery).
+  5. Privacy & DPDP compliance: PII redaction for Indian mobile numbers (+91), emails, PAN cards, and Aadhaar numbers before external dispatch, plus secret scrubbing in logs and error normalization. Image validation enforcing allowed MIME types, base64 payload integrity, and size limits.
+  6. Financial accuracy: Integer micro-rupee accounting (`amount_minor BIGINT`, 1 INR = 1,000,000 micro-rupees) without floating-point drift. Per-business plan monthly budgets (Starter: ₹50/mo, Growth: ₹250/mo, Agency: ₹1,000/mo, Scale: ₹5,000/mo) with atomic reservation and settlement concurrency controls. Proposed persistent database schema and RPC design documented in ADR-029 without introducing unapproved database migrations.
+  7. Cross-platform build compatibility: Next.js standalone mode conditionally scoped to Linux/Cloudflare CI to eliminate Windows NTFS symlink EPERM failures during local compilation.
+- **Files created/modified:**
+  - `src/lib/ai/types.ts`
+  - `src/lib/ai/errors.ts`
+  - `src/lib/ai/privacy.ts`
+  - `src/lib/ai/accounting.ts`
+  - `src/lib/ai/circuit-breaker.ts`
+  - `src/lib/ai/adapters/interface.ts`
+  - `src/lib/ai/adapters/mock.ts`
+  - `src/lib/ai/adapters/anthropic.ts`
+  - `src/lib/ai/adapters/gemini.ts`
+  - `src/lib/ai/adapters/index.ts`
+  - `src/lib/ai/router.ts`
+  - `src/lib/ai/gateway.ts`
+  - `src/lib/ai/index.ts`
+  - `next.config.ts`
+  - `scripts/build.mjs`
+  - `tests/unit/ai/jobs.test.ts`
+  - `tests/unit/ai/privacy.test.ts`
+  - `tests/unit/ai/circuit-breaker.test.ts`
+  - `tests/unit/ai/accounting.test.ts`
+  - `tests/unit/ai/router.test.ts`
+  - `tests/unit/ai/gateway.test.ts`
+  - `tests/unit/ai/adapters.test.ts`
+  - `docs/TASK_BACKLOG.md`
+  - `docs/DECISION_REGISTER.md`
+  - `docs/CHANGELOG.md`
+  - `docs/PROGRESS.md`
+- **Verification:**
+  - Vitest AI suite: 7 test files, 49 tests passing.
+  - TypeScript: `tsc --noEmit` passed with 0 errors.
+  - ESLint: passed with 0 errors, 0 warnings.
+  - Prettier: 100% compliant.
+  - Next.js production build: `node scripts/build.mjs` completed successfully.
 
 ## Task Report: CLOUD-013 — Storefront Website Editor & Blocks Layout Utility Stylesheet
 
