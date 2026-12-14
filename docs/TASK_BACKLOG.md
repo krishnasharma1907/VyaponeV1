@@ -364,13 +364,13 @@
 
 **Status:** `DONE`
 
-### [ ] VO-051 — Version Vya persona, prompts and evaluation set
+### [x] VO-051 — Version Vya persona, prompts and evaluation set
 
 **Scope:** Store versioned persona/prompt templates and create initial golden conversations across builder and helper jobs.
 
 **Acceptance:** Prompt versions are traceable; at least first 50 tests run in CI or a dedicated evaluation command.
 
-**Status:** `NOT_STARTED`
+**Status:** `DONE`
 
 ### [ ] VO-052 — Build conversation orchestrator and streaming
 

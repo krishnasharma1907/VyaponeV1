@@ -1,10 +1,49 @@
 # VyapOne Build Progress
 
 **Current phase:** P5 — Vya AI gateway and website builder (`IN_PROGRESS`)  
-**Completed tasks:** VO-000, VO-001, VO-002, VO-003, VO-004, VO-005, VO-006, VO-010, VO-011, VO-012, VO-013, VO-014, VO-015, VO-016, VO-017, VO-018, VO-019, VO-020, VO-021, VO-022, VO-023, VO-024, VO-025, VO-026, VO-027, VO-028, VO-030, VO-031, VO-032, VO-033, VO-034, VO-040, VO-041, VO-042, VO-043, VO-044, VO-045, VO-046, VO-047, VO-048, VO-049, VO-050  
-**Latest task:** VO-050 — Create Provider-Neutral AI Gateway  
-**Next task:** VO-051 — Version Vya persona, prompts and evaluation set  
-**Project status:** AI GATEWAY COMPLETED / 49 UNIT TESTS PASSING / BUILD PASSING
+**Completed tasks:** VO-000, VO-001, VO-002, VO-003, VO-004, VO-005, VO-006, VO-010, VO-011, VO-012, VO-013, VO-014, VO-015, VO-016, VO-017, VO-018, VO-019, VO-020, VO-021, VO-022, VO-023, VO-024, VO-025, VO-026, VO-027, VO-028, VO-030, VO-031, VO-032, VO-033, VO-034, VO-040, VO-041, VO-042, VO-043, VO-044, VO-045, VO-046, VO-047, VO-048, VO-049, VO-050, VO-051  
+**Latest task:** VO-051 — Version Vya persona, prompts and evaluation set  
+**Next task:** VO-052 — Build conversation orchestrator and streaming  
+**Project status:** VYA PERSONA, VERSIONED PROMPT REGISTRY & 70-CASE GOLDEN EVALUATION SUITE COMPLETED / FULL SUITE PASSING (120 FILES, 1456 TESTS) / PRODUCTION BUILD PASSING
+
+## Task Report: VO-051 — Version Vya Persona, Prompts and Evaluation Set
+
+- **Summary:** Implemented the versioned Vya persona specification, reusable prompt fragments, deterministic Prompt Registry, VO-050 AI Gateway prompt traceability, and a 70-case versioned golden evaluation dataset and automated offline evaluator (`PRD FINAL v2 §6.10, §6.14, §6.17, §6.18, §6.20, §17.3`, `ADR-007`, `ADR-024`).
+  1. **Canonical Vya Persona (`src/lib/ai/prompts/persona.ts`):** Defined `vya.persona.v1` locking masculine Hindi first-person grammar (`"main kar deta hoon"`), default `"aap"` / configurable `"tum"` address forms, language/script matching, emoji caps (`<=2` conversational, `0` errors/bills), transparent AI disclosure, and prohibited behaviors (zero tax/price invention, zero raw code emission, confirm-before-act).
+  2. **Versioned Prompt Registry & Sanitizer (`src/lib/ai/prompts/`):** Built 9 immutable prompt fragments, Zod-validated context variables, untrusted XML delimiter escaping (`fenceUntrustedContent`), header/PII scrubbing (`sanitizeContextVariable`), and versioned templates across all 7 jobs (`vya.chat.v1`, `vya.site_plan.v1`, `vya.copy.v1`, `vya.classify.v1`, `vya.summarize.v1`, `vya.extract_from_image.v1`, `vya.translate.v1`) with deterministic Cloudflare-compatible fingerprints (`fp_v1_*`). Enforces `whatsapp_customer` customer-scoped fencing even if `userRole` defaults to operator.
+  3. **VO-050 Gateway Integration (`src/lib/ai/types.ts`, `gateway.ts`, `adapters/`):** Integrated `PromptRegistry` into `AiGatewayService.execute()` and Anthropic/Gemini adapters, attaching traceable `promptVersion`, `personaVersion`, and `promptFingerprint` onto every `AiGatewayResponse` and failing closed on unrecognized/mismatched prompt versions.
+  4. **Golden Evaluation Dataset & Runner (`src/lib/ai/eval/`):** Created `vya.eval.v1` with **70 curated evaluation cases** covering all 7 job types, English/Hindi/Hinglish/8 Indian regional scripts (`mr`, `ta`, `te`, `gu`, `bn`, `kn`, `ml`), prompt injection & XML tag breakout defenses, PII/secret redaction, hallucination sensitivity, invalid/incomplete inputs, and approved-block format adherence. Explicitly flags `requiresLiveModelVerification` to distinguish deterministic/mocked checks from live model quality evaluation. Added `"eval:vya"` script in `package.json`.
+  5. **Database Policy (`docs/DECISION_REGISTER.md`):** Documented `ADR-030` proposing optional database storage for prompt version references and evaluation runs (`ai_prompt_versions`, `ai_action_logs.prompt_version`), deferring migrations until runtime orchestrator persistence (`VO-052+`).
+- **Files created/modified:**
+  - `src/lib/ai/prompts/types.ts`
+  - `src/lib/ai/prompts/sanitizer.ts`
+  - `src/lib/ai/prompts/fragments.ts`
+  - `src/lib/ai/prompts/persona.ts`
+  - `src/lib/ai/prompts/templates.ts`
+  - `src/lib/ai/prompts/registry.ts`
+  - `src/lib/ai/prompts/index.ts`
+  - `src/lib/ai/eval/types.ts`
+  - `src/lib/ai/eval/dataset.ts`
+  - `src/lib/ai/eval/evaluator.ts`
+  - `src/lib/ai/eval/index.ts`
+  - `src/lib/ai/types.ts`
+  - `src/lib/ai/gateway.ts`
+  - `src/lib/ai/adapters/anthropic.ts`
+  - `src/lib/ai/adapters/gemini.ts`
+  - `src/lib/ai/index.ts`
+  - `package.json`
+  - `tests/unit/ai/prompts.test.ts`
+  - `tests/unit/ai/eval-suite.test.ts`
+  - `docs/TASK_BACKLOG.md`
+  - `docs/DECISION_REGISTER.md`
+  - `docs/CHANGELOG.md`
+  - `docs/PROGRESS.md`
+- **Verification:**
+  - Focused AI Vitest suite (`tests/unit/ai/`): 9 files, 64 tests passing (including 70/70 offline golden evaluation cases in `eval-suite.test.ts`).
+  - Full Vitest suite: 120 test files, 1,456 tests passing (exit code 0).
+  - TypeScript (`tsc --noEmit`): 0 errors (exit code 0).
+  - ESLint (`eslint src/lib/ai tests/unit/ai` & `eslint .`): 0 errors (0 warnings in AI modules; 4 pre-existing `no-console` warnings in `scripts/build.mjs`); Prettier: passed on all modified files.
+  - Production Next.js build (`node scripts/build.mjs`): succeeded cleanly (41/41 static pages, exit code 0).
 
 ## Task Report: VO-050 — Create Provider-Neutral AI Gateway
 

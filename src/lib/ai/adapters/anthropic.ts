@@ -3,6 +3,8 @@ import { AI_MODELS } from "../types";
 import type { AdapterExecutionResult, AiProviderAdapter } from "./interface";
 import { calculateCostMicroRupees } from "../accounting";
 import { normalizeProviderError, AiAuthenticationError, AiInvalidRequestError } from "../errors";
+import { defaultPromptRegistry } from "../prompts";
+import type { AssembledPrompt } from "../prompts/types";
 
 export class AnthropicProviderAdapter implements AiProviderAdapter {
   readonly provider = "anthropic" as const;
@@ -31,6 +33,7 @@ export class AnthropicProviderAdapter implements AiProviderAdapter {
     const { messages, systemPrompt, maxTokens, temperature } = this.formatPayload(
       request.jobType,
       request.payload,
+      request.assembledPrompt,
     );
 
     const controller = new AbortController();
@@ -94,12 +97,20 @@ export class AnthropicProviderAdapter implements AiProviderAdapter {
   private formatPayload(
     jobType: AiJobType,
     payload: unknown,
+    assembledPrompt?: AssembledPrompt,
   ): {
     messages: Array<{ role: string; content: string }>;
     systemPrompt?: string;
     maxTokens: number;
     temperature: number;
   } {
+    const resolvedPrompt =
+      assembledPrompt ??
+      defaultPromptRegistry.assemblePrompt({
+        jobType,
+        payload: payload as never,
+      });
+
     switch (jobType) {
       case "chat": {
         const p = payload as {
@@ -108,12 +119,15 @@ export class AnthropicProviderAdapter implements AiProviderAdapter {
           maxTokens?: number;
           temperature?: number;
         };
+        const supplementalSystem =
+          p.systemPrompt || p.messages.find((m) => m.role === "system")?.content;
+        const mergedSystemPrompt = supplementalSystem
+          ? `${resolvedPrompt.systemPrompt}\n\nSession Note: ${supplementalSystem}`
+          : resolvedPrompt.systemPrompt;
+
         return {
           messages: p.messages.filter((m) => m.role !== "system"),
-          systemPrompt:
-            p.systemPrompt ||
-            p.messages.find((m) => m.role === "system")?.content ||
-            "You are Vya, the helpful AI assistant for Indian business owners on VyapOne.",
+          systemPrompt: mergedSystemPrompt,
           maxTokens: p.maxTokens ?? 1024,
           temperature: p.temperature ?? 0.7,
         };
@@ -121,14 +135,8 @@ export class AnthropicProviderAdapter implements AiProviderAdapter {
 
       case "site_plan": {
         return {
-          messages: [
-            {
-              role: "user",
-              content: `Generate a structured website proposal JSON for this business:\n${JSON.stringify(payload)}\nReturn ONLY valid JSON with keys: tagline, primaryColorRecommendation, secondaryColorRecommendation, pages (array with slug, title, description, suggestedSections), and rationale.`,
-            },
-          ],
-          systemPrompt:
-            "You are an expert website architect for Indian SMBs. Output strict JSON without markdown backticks.",
+          messages: [{ role: "user", content: resolvedPrompt.userPrompt }],
+          systemPrompt: resolvedPrompt.systemPrompt,
           maxTokens: 2048,
           temperature: 0.2,
         };
@@ -136,14 +144,8 @@ export class AnthropicProviderAdapter implements AiProviderAdapter {
 
       case "copy": {
         return {
-          messages: [
-            {
-              role: "user",
-              content: `Generate high-converting business copy for:\n${JSON.stringify(payload)}\nReturn ONLY JSON with keys: variants (array of strings), and explanation.`,
-            },
-          ],
-          systemPrompt:
-            "You are a master Indian advertising copywriter. Output strict JSON without markdown code fences.",
+          messages: [{ role: "user", content: resolvedPrompt.userPrompt }],
+          systemPrompt: resolvedPrompt.systemPrompt,
           maxTokens: 1024,
           temperature: 0.7,
         };
@@ -151,13 +153,8 @@ export class AnthropicProviderAdapter implements AiProviderAdapter {
 
       case "classify": {
         return {
-          messages: [
-            {
-              role: "user",
-              content: `Classify the following text into candidate labels:\n${JSON.stringify(payload)}\nReturn ONLY JSON with keys: assignedLabels (array of strings), confidenceScores (record label->0..1), and reasoning.`,
-            },
-          ],
-          systemPrompt: "You are an accurate intent classifier. Output strict JSON.",
+          messages: [{ role: "user", content: resolvedPrompt.userPrompt }],
+          systemPrompt: resolvedPrompt.systemPrompt,
           maxTokens: 512,
           temperature: 0.0,
         };
@@ -165,44 +162,26 @@ export class AnthropicProviderAdapter implements AiProviderAdapter {
 
       case "summarize": {
         return {
-          messages: [
-            {
-              role: "user",
-              content: `Summarize the following text:\n${JSON.stringify(payload)}\nReturn ONLY JSON with keys: summary, bulletPoints (array), originalWordCount, summaryWordCount.`,
-            },
-          ],
-          systemPrompt: "You are a concise business summarizer. Output strict JSON.",
+          messages: [{ role: "user", content: resolvedPrompt.userPrompt }],
+          systemPrompt: resolvedPrompt.systemPrompt,
           maxTokens: 1024,
           temperature: 0.3,
         };
       }
 
       case "extract_from_image": {
-        // Claude Messages API image content block
-        const p = payload as { imageBase64: string; mimeType: string; extractionType: string };
         return {
-          messages: [
-            {
-              role: "user",
-              content: `Extract structured items from this image (${p.extractionType}). Return JSON with keys: extractionType, items (array with name, priceMinor, category, description), keyValues, rawTranscript, confidence.`,
-            },
-          ],
-          systemPrompt: "You are a precise document extraction model. Output strict JSON.",
+          messages: [{ role: "user", content: resolvedPrompt.userPrompt }],
+          systemPrompt: resolvedPrompt.systemPrompt,
           maxTokens: 2048,
           temperature: 0.1,
         };
       }
 
       case "translate": {
-        const p = payload as { text: string; targetLanguage: string; sourceLanguage?: string };
         return {
-          messages: [
-            {
-              role: "user",
-              content: `Translate to ${p.targetLanguage}:\n${p.text}\nReturn ONLY JSON with keys: translatedText, detectedSourceLanguage, targetLanguage.`,
-            },
-          ],
-          systemPrompt: "You are an Indic language translator. Output strict JSON.",
+          messages: [{ role: "user", content: resolvedPrompt.userPrompt }],
+          systemPrompt: resolvedPrompt.systemPrompt,
           maxTokens: 1024,
           temperature: 0.2,
         };

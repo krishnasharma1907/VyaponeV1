@@ -8,6 +8,8 @@ export * from "./errors";
 export * from "./privacy";
 export * from "./accounting";
 export * from "./circuit-breaker";
+export * from "./prompts";
+export * from "./eval";
 export * from "./adapters";
 export * from "./router";
 export * from "./gateway";

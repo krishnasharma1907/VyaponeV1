@@ -23,6 +23,7 @@
     "test:unit": "vitest run tests/unit",
     "test:integration": "vitest run tests/integration",
     "test:coverage": "vitest run --coverage",
+    "eval:vya": "vitest run tests/unit/ai/eval-suite.test.ts",
     "test:e2e": "playwright test",
     "test:responsive": "node scripts/validate-responsive.mjs",
     "db:start": "supabase start",

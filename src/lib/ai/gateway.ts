@@ -17,10 +17,13 @@ import { type IAiBudgetTracker, InMemoryAiBudgetTracker } from "./accounting";
 import { MockAiProviderAdapter } from "./adapters/mock";
 import { AnthropicProviderAdapter } from "./adapters/anthropic";
 import { GeminiProviderAdapter } from "./adapters/gemini";
+import { defaultPromptRegistry, type PromptRegistry } from "./prompts";
+import type { PromptContextVariables } from "./prompts/types";
 
 export interface AiGatewayConfig {
   router?: AiRouter;
   budgetTracker?: IAiBudgetTracker;
+  promptRegistry?: PromptRegistry;
   anthropicApiKey?: string;
   geminiApiKey?: string;
 }
@@ -28,6 +31,7 @@ export interface AiGatewayConfig {
 export class AiGatewayService {
   private router: AiRouter;
   private budgetTracker: IAiBudgetTracker;
+  private promptRegistry: PromptRegistry;
 
   constructor(config: AiGatewayConfig = {}) {
     if (config.router) {
@@ -41,6 +45,7 @@ export class AiGatewayService {
     }
 
     this.budgetTracker = config.budgetTracker ?? new InMemoryAiBudgetTracker();
+    this.promptRegistry = config.promptRegistry ?? defaultPromptRegistry;
   }
 
   getRouter(): AiRouter {
@@ -49,6 +54,10 @@ export class AiGatewayService {
 
   getBudgetTracker(): IAiBudgetTracker {
     return this.budgetTracker;
+  }
+
+  getPromptRegistry(): PromptRegistry {
+    return this.promptRegistry;
   }
 
   /**
@@ -78,23 +87,42 @@ export class AiGatewayService {
       piiRedacted = totalRedactions > 0;
     }
 
-    // 4. Budget Estimation and Reservation
+    // 4. Assemble Versioned Vya Persona & Job Prompt (fail-closed on invalid version)
+    const tenantRole = this.mapTenantRole(request.tenant.role);
+    const assembledPrompt =
+      request.assembledPrompt ??
+      this.promptRegistry.assemblePrompt({
+        jobType: request.jobType,
+        payload: sanitizedPayload,
+        context: {
+          userRole: tenantRole,
+          ...request.options?.promptContext,
+        },
+        promptVersion: request.options?.promptVersion,
+        personaVersion: request.options?.personaVersion,
+        redactPersonalData: request.options?.redactPii !== false,
+      });
+
+    piiRedacted = piiRedacted || assembledPrompt.redactionApplied;
+
+    // 5. Budget Estimation and Reservation
     const estimatedCostMicroRupees = this.estimateJobCostMicroRupees(request.jobType);
     const reservation = await this.budgetTracker.reserve(request.tenant, estimatedCostMicroRupees);
 
     try {
-      // 5. Execute via Intelligent Router
+      // 6. Execute via Intelligent Router
       const outcome = await this.router.routeAndExecute(
         {
           ...request,
           payload: sanitizedPayload,
           requestId,
           traceId,
+          assembledPrompt,
         },
         request.options,
       );
 
-      // 6. Settle Budget with Exact Cost
+      // 7. Settle Budget with Exact Cost
       const actualCost = outcome.result.usage.costMicroRupees;
       await this.budgetTracker.settle(reservation, actualCost);
 
@@ -113,6 +141,9 @@ export class AiGatewayService {
         requestId,
         traceId,
         piiRedacted,
+        promptVersion: assembledPrompt.promptVersion,
+        personaVersion: assembledPrompt.personaVersion,
+        promptFingerprint: assembledPrompt.promptHash,
       };
     } catch (error) {
       // Release reservation on failure so budget is not leaked
@@ -129,6 +160,20 @@ export class AiGatewayService {
       }
 
       throw error;
+    }
+  }
+
+  private mapTenantRole(role?: string): PromptContextVariables["userRole"] {
+    switch (role) {
+      case "owner":
+      case "reseller":
+      case "manager":
+      case "staff":
+      case "cashier":
+      case "customer":
+        return role;
+      default:
+        return "owner";
     }
   }
 

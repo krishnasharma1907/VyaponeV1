@@ -3,6 +3,8 @@ import { AI_MODELS } from "../types";
 import type { AdapterExecutionResult, AiProviderAdapter } from "./interface";
 import { calculateCostMicroRupees } from "../accounting";
 import { normalizeProviderError, AiAuthenticationError, AiInvalidRequestError } from "../errors";
+import { defaultPromptRegistry } from "../prompts";
+import type { AssembledPrompt } from "../prompts/types";
 
 export class GeminiProviderAdapter implements AiProviderAdapter {
   readonly provider = "gemini" as const;
@@ -31,6 +33,7 @@ export class GeminiProviderAdapter implements AiProviderAdapter {
     const { contents, systemInstruction, generationConfig } = this.formatPayload(
       request.jobType,
       request.payload,
+      request.assembledPrompt,
     );
 
     const controller = new AbortController();
@@ -94,11 +97,19 @@ export class GeminiProviderAdapter implements AiProviderAdapter {
   private formatPayload(
     jobType: AiJobType,
     payload: unknown,
+    assembledPrompt?: AssembledPrompt,
   ): {
     contents: Array<{ role: string; parts: Array<Record<string, unknown>> }>;
     systemInstruction?: { parts: Array<{ text: string }> };
     generationConfig: Record<string, unknown>;
   } {
+    const resolvedPrompt =
+      assembledPrompt ??
+      defaultPromptRegistry.assemblePrompt({
+        jobType,
+        payload: payload as never,
+      });
+
     switch (jobType) {
       case "chat": {
         const p = payload as {
@@ -115,10 +126,11 @@ export class GeminiProviderAdapter implements AiProviderAdapter {
             parts: [{ text: m.content }],
           }));
 
-        const systemText =
-          p.systemPrompt ||
-          p.messages.find((m) => m.role === "system")?.content ||
-          "You are Vya, the digital assistant for VyapOne business owners.";
+        const supplementalSystem =
+          p.systemPrompt || p.messages.find((m) => m.role === "system")?.content;
+        const systemText = supplementalSystem
+          ? `${resolvedPrompt.systemPrompt}\n\nSession Note: ${supplementalSystem}`
+          : resolvedPrompt.systemPrompt;
 
         return {
           contents,
@@ -132,19 +144,8 @@ export class GeminiProviderAdapter implements AiProviderAdapter {
 
       case "site_plan": {
         return {
-          contents: [
-            {
-              role: "user",
-              parts: [
-                {
-                  text: `Create a website proposal JSON for this business:\n${JSON.stringify(payload)}\nReturn strict JSON schema with keys: tagline, primaryColorRecommendation, secondaryColorRecommendation, pages, rationale.`,
-                },
-              ],
-            },
-          ],
-          systemInstruction: {
-            parts: [{ text: "You are an expert website architect. Output valid JSON only." }],
-          },
+          contents: [{ role: "user", parts: [{ text: resolvedPrompt.userPrompt }] }],
+          systemInstruction: { parts: [{ text: resolvedPrompt.systemPrompt }] },
           generationConfig: {
             temperature: 0.2,
             responseMimeType: "application/json",
@@ -154,23 +155,8 @@ export class GeminiProviderAdapter implements AiProviderAdapter {
 
       case "copy": {
         return {
-          contents: [
-            {
-              role: "user",
-              parts: [
-                {
-                  text: `Write business copy for:\n${JSON.stringify(payload)}\nReturn JSON with keys: variants (array of strings), explanation.`,
-                },
-              ],
-            },
-          ],
-          systemInstruction: {
-            parts: [
-              {
-                text: "You are a master advertising copywriter for Indian local commerce. Output valid JSON only.",
-              },
-            ],
-          },
+          contents: [{ role: "user", parts: [{ text: resolvedPrompt.userPrompt }] }],
+          systemInstruction: { parts: [{ text: resolvedPrompt.systemPrompt }] },
           generationConfig: {
             temperature: 0.7,
             responseMimeType: "application/json",
@@ -180,19 +166,8 @@ export class GeminiProviderAdapter implements AiProviderAdapter {
 
       case "classify": {
         return {
-          contents: [
-            {
-              role: "user",
-              parts: [
-                {
-                  text: `Classify the intent of this text:\n${JSON.stringify(payload)}\nReturn JSON with keys: assignedLabels, confidenceScores, reasoning.`,
-                },
-              ],
-            },
-          ],
-          systemInstruction: {
-            parts: [{ text: "You are a precise intent classifier. Output valid JSON only." }],
-          },
+          contents: [{ role: "user", parts: [{ text: resolvedPrompt.userPrompt }] }],
+          systemInstruction: { parts: [{ text: resolvedPrompt.systemPrompt }] },
           generationConfig: {
             temperature: 0.0,
             responseMimeType: "application/json",
@@ -202,19 +177,8 @@ export class GeminiProviderAdapter implements AiProviderAdapter {
 
       case "summarize": {
         return {
-          contents: [
-            {
-              role: "user",
-              parts: [
-                {
-                  text: `Summarize the following text:\n${JSON.stringify(payload)}\nReturn JSON with keys: summary, bulletPoints, originalWordCount, summaryWordCount.`,
-                },
-              ],
-            },
-          ],
-          systemInstruction: {
-            parts: [{ text: "You are a concise business summarizer. Output valid JSON only." }],
-          },
+          contents: [{ role: "user", parts: [{ text: resolvedPrompt.userPrompt }] }],
+          systemInstruction: { parts: [{ text: resolvedPrompt.systemPrompt }] },
           generationConfig: {
             temperature: 0.3,
             responseMimeType: "application/json",
@@ -236,18 +200,12 @@ export class GeminiProviderAdapter implements AiProviderAdapter {
                   },
                 },
                 {
-                  text: `Extract items and key details from this image (${p.extractionType}). Return JSON with keys: extractionType, items (name, priceMinor, category, description), keyValues, rawTranscript, confidence.`,
+                  text: resolvedPrompt.userPrompt,
                 },
               ],
             },
           ],
-          systemInstruction: {
-            parts: [
-              {
-                text: "You are an accurate OCR extraction model for Indian businesses. Output valid JSON only.",
-              },
-            ],
-          },
+          systemInstruction: { parts: [{ text: resolvedPrompt.systemPrompt }] },
           generationConfig: {
             temperature: 0.1,
             responseMimeType: "application/json",
@@ -256,21 +214,9 @@ export class GeminiProviderAdapter implements AiProviderAdapter {
       }
 
       case "translate": {
-        const p = payload as { text: string; targetLanguage: string; sourceLanguage?: string };
         return {
-          contents: [
-            {
-              role: "user",
-              parts: [
-                {
-                  text: `Translate to ${p.targetLanguage}:\n${p.text}\nReturn JSON with keys: translatedText, detectedSourceLanguage, targetLanguage.`,
-                },
-              ],
-            },
-          ],
-          systemInstruction: {
-            parts: [{ text: "You are an Indian language translator. Output valid JSON only." }],
-          },
+          contents: [{ role: "user", parts: [{ text: resolvedPrompt.userPrompt }] }],
+          systemInstruction: { parts: [{ text: resolvedPrompt.systemPrompt }] },
           generationConfig: {
             temperature: 0.2,
             responseMimeType: "application/json",

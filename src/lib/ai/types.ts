@@ -1,4 +1,5 @@
 import { z } from "zod";
+import type { AssembledPrompt, PromptContextVariablesInput } from "./prompts/types";
 
 /**
  * Standard supported AI job types across VyapOne platform.
@@ -230,6 +231,9 @@ export interface AiGatewayOptions {
   forceModel?: string;
   bypassCache?: boolean;
   redactPii?: boolean;
+  promptVersion?: string;
+  personaVersion?: string;
+  promptContext?: PromptContextVariablesInput;
 }
 
 /**
@@ -242,6 +246,7 @@ export interface AiGatewayRequest<TJob extends AiJobType = AiJobType> {
   options?: AiGatewayOptions;
   requestId?: string;
   traceId?: string;
+  assembledPrompt?: AssembledPrompt;
 }
 
 /**
@@ -270,4 +275,7 @@ export interface AiGatewayResponse<TJob extends AiJobType = AiJobType> {
   requestId: string;
   traceId: string;
   piiRedacted: boolean;
+  promptVersion?: string;
+  personaVersion?: string;
+  promptFingerprint?: string;
 }
