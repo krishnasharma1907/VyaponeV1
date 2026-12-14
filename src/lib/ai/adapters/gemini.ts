@@ -1,10 +1,21 @@
 import type { AiJobResultMap, AiJobType, AiGatewayRequest } from "../types";
 import { AI_MODELS } from "../types";
-import type { AdapterExecutionResult, AiProviderAdapter } from "./interface";
+import type {
+  AdapterExecutionResult,
+  AdapterStreamChunk,
+  AdapterStreamOptions,
+  AiProviderAdapter,
+} from "./interface";
 import { calculateCostMicroRupees } from "../accounting";
-import { normalizeProviderError, AiAuthenticationError, AiInvalidRequestError } from "../errors";
+import {
+  normalizeProviderError,
+  AiAuthenticationError,
+  AiInvalidRequestError,
+  AiTimeoutError,
+} from "../errors";
 import { defaultPromptRegistry } from "../prompts";
 import type { AssembledPrompt } from "../prompts/types";
+import { createTimeoutAbortController, parseSseStream } from "./sse-parser";
 
 export class GeminiProviderAdapter implements AiProviderAdapter {
   readonly provider = "gemini" as const;
@@ -91,6 +102,114 @@ export class GeminiProviderAdapter implements AiProviderAdapter {
       });
     } finally {
       clearTimeout(timeoutHandle);
+    }
+  }
+
+  async *executeStream<TJob extends AiJobType>(
+    request: AiGatewayRequest<TJob>,
+    model: string = AI_MODELS.GEMINI_FLASH,
+    options?: AdapterStreamOptions,
+  ): AsyncIterable<AdapterStreamChunk> {
+    if (!this.isConfigured() || !this.apiKey) {
+      throw new AiAuthenticationError(
+        "Google Gemini API key is not configured in server environment",
+        "gemini",
+      );
+    }
+
+    const timeoutMs = options?.timeoutMs ?? 15_000;
+    const { contents, systemInstruction, generationConfig } = this.formatPayload(
+      request.jobType,
+      request.payload,
+      request.assembledPrompt,
+    );
+
+    const { signal, cleanup, wasTimeoutTriggered } = createTimeoutAbortController(
+      timeoutMs,
+      options?.signal,
+    );
+
+    const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(
+      model,
+    )}:streamGenerateContent?alt=sse&key=${encodeURIComponent(this.apiKey)}`;
+
+    try {
+      const response = await fetch(endpoint, {
+        method: "POST",
+        headers: {
+          "content-type": "application/json",
+        },
+        body: JSON.stringify({
+          contents,
+          systemInstruction,
+          generationConfig,
+        }),
+        signal,
+      });
+
+      if (!response.ok) {
+        const errorText = await response.text();
+        throw new Error(`Gemini HTTP ${response.status}: ${errorText}`);
+      }
+
+      if (!response.body) {
+        throw new Error("Gemini streaming response did not include a readable body");
+      }
+
+      let promptTokens = 100;
+      let completionTokens = 0;
+
+      for await (const frame of parseSseStream(response.body, signal)) {
+        if (frame.data === "[DONE]") {
+          break;
+        }
+        let parsed: Record<string, unknown>;
+        try {
+          parsed = JSON.parse(frame.data) as Record<string, unknown>;
+        } catch {
+          continue;
+        }
+
+        const candidates = parsed.candidates as
+          Array<{ content?: { parts?: Array<{ text?: string }> } }> | undefined;
+        const deltaText = candidates?.[0]?.content?.parts?.[0]?.text;
+        if (typeof deltaText === "string" && deltaText.length > 0) {
+          yield { type: "delta", text: deltaText };
+        }
+
+        const usage = parsed.usageMetadata as
+          { promptTokenCount?: number; candidatesTokenCount?: number } | undefined;
+        if (typeof usage?.promptTokenCount === "number") {
+          promptTokens = usage.promptTokenCount;
+        }
+        if (typeof usage?.candidatesTokenCount === "number") {
+          completionTokens = usage.candidatesTokenCount;
+        }
+      }
+
+      const finishReason = signal.aborted ? "cancelled" : "stop";
+      yield {
+        type: "complete",
+        finishReason,
+        usage: {
+          promptTokens,
+          completionTokens,
+          totalTokens: promptTokens + completionTokens,
+          costMicroRupees: calculateCostMicroRupees(model, promptTokens, completionTokens),
+        },
+      };
+    } catch (err) {
+      if (wasTimeoutTriggered()) {
+        throw new AiTimeoutError(`Gemini stream timed out after ${timeoutMs}ms`, "gemini", err);
+      }
+      throw normalizeProviderError({
+        error: err,
+        provider: "gemini",
+        model,
+        defaultMessage: "Google Gemini streaming execution failed",
+      });
+    } finally {
+      cleanup();
     }
   }
 

@@ -372,13 +372,13 @@
 
 **Status:** `DONE`
 
-### [ ] VO-052 — Build conversation orchestrator and streaming
+### [x] VO-052 — Build conversation orchestrator and streaming
 
 **Scope:** Implement streaming responses, conversation history, context assembler and cancellation.
 
 **Acceptance:** Streaming is responsive; context is scoped to authorized workspace/business.
 
-**Status:** `NOT_STARTED`
+**Status:** `DONE`
 
 ### [ ] VO-053 — Implement read-only business tools
 

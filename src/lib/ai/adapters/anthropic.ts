@@ -1,10 +1,21 @@
 import type { AiJobResultMap, AiJobType, AiGatewayRequest } from "../types";
 import { AI_MODELS } from "../types";
-import type { AdapterExecutionResult, AiProviderAdapter } from "./interface";
+import type {
+  AdapterExecutionResult,
+  AdapterStreamChunk,
+  AdapterStreamOptions,
+  AiProviderAdapter,
+} from "./interface";
 import { calculateCostMicroRupees } from "../accounting";
-import { normalizeProviderError, AiAuthenticationError, AiInvalidRequestError } from "../errors";
+import {
+  normalizeProviderError,
+  AiAuthenticationError,
+  AiInvalidRequestError,
+  AiTimeoutError,
+} from "../errors";
 import { defaultPromptRegistry } from "../prompts";
 import type { AssembledPrompt } from "../prompts/types";
+import { createTimeoutAbortController, parseSseStream } from "./sse-parser";
 
 export class AnthropicProviderAdapter implements AiProviderAdapter {
   readonly provider = "anthropic" as const;
@@ -91,6 +102,125 @@ export class AnthropicProviderAdapter implements AiProviderAdapter {
       });
     } finally {
       clearTimeout(timeoutHandle);
+    }
+  }
+
+  async *executeStream<TJob extends AiJobType>(
+    request: AiGatewayRequest<TJob>,
+    model: string = AI_MODELS.CLAUDE_SONNET,
+    options?: AdapterStreamOptions,
+  ): AsyncIterable<AdapterStreamChunk> {
+    if (!this.isConfigured() || !this.apiKey) {
+      throw new AiAuthenticationError(
+        "Anthropic API key is not configured in server environment",
+        "anthropic",
+      );
+    }
+
+    const timeoutMs = options?.timeoutMs ?? 15_000;
+    const { messages, systemPrompt, maxTokens, temperature } = this.formatPayload(
+      request.jobType,
+      request.payload,
+      request.assembledPrompt,
+    );
+
+    const { signal, cleanup, wasTimeoutTriggered } = createTimeoutAbortController(
+      timeoutMs,
+      options?.signal,
+    );
+
+    try {
+      const response = await fetch("https://api.anthropic.com/v1/messages", {
+        method: "POST",
+        headers: {
+          "x-api-key": this.apiKey,
+          "anthropic-version": "2023-06-01",
+          "content-type": "application/json",
+        },
+        body: JSON.stringify({
+          model,
+          messages,
+          system: systemPrompt,
+          max_tokens: maxTokens,
+          temperature,
+          stream: true,
+        }),
+        signal,
+      });
+
+      if (!response.ok) {
+        const errorText = await response.text();
+        throw new Error(`Anthropic HTTP ${response.status}: ${errorText}`);
+      }
+
+      if (!response.body) {
+        throw new Error("Anthropic streaming response did not include a readable body");
+      }
+
+      let promptTokens = 100;
+      let completionTokens = 0;
+
+      for await (const frame of parseSseStream(response.body, signal)) {
+        if (frame.data === "[DONE]") {
+          break;
+        }
+        let parsed: Record<string, unknown>;
+        try {
+          parsed = JSON.parse(frame.data) as Record<string, unknown>;
+        } catch {
+          continue;
+        }
+
+        const eventType = typeof parsed.type === "string" ? parsed.type : frame.event;
+        if (eventType === "message_start") {
+          const msg = parsed.message as { usage?: { input_tokens?: number } } | undefined;
+          if (typeof msg?.usage?.input_tokens === "number") {
+            promptTokens = msg.usage.input_tokens;
+          }
+        } else if (eventType === "content_block_delta") {
+          const delta = parsed.delta as { type?: string; text?: string } | undefined;
+          if (
+            delta?.type === "text_delta" &&
+            typeof delta.text === "string" &&
+            delta.text.length > 0
+          ) {
+            yield { type: "delta", text: delta.text };
+          }
+        } else if (eventType === "message_delta") {
+          const usage = parsed.usage as { output_tokens?: number } | undefined;
+          if (typeof usage?.output_tokens === "number") {
+            completionTokens = usage.output_tokens;
+          }
+        }
+      }
+
+      const finishReason = signal.aborted ? "cancelled" : "stop";
+      yield {
+        type: "complete",
+        finishReason,
+        usage: {
+          promptTokens,
+          completionTokens,
+          totalTokens: promptTokens + completionTokens,
+          costMicroRupees: calculateCostMicroRupees(model, promptTokens, completionTokens),
+        },
+      };
+    } catch (err) {
+      if (wasTimeoutTriggered()) {
+        throw new AiTimeoutError(
+          `Anthropic stream timed out after ${timeoutMs}ms`,
+          "anthropic",
+          err,
+        );
+      }
+      throw normalizeProviderError({
+        error: err,
+        provider: "anthropic",
+        model,
+        defaultMessage: "Anthropic streaming execution failed",
+      });
+    } finally {
+      cleanup();
     }
   }
 

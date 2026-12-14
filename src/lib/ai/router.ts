@@ -1,6 +1,10 @@
 import type { AiJobType, AiProviderId, AiGatewayRequest, AiGatewayOptions } from "./types";
 import { AI_MODELS } from "./types";
-import type { AdapterExecutionResult, AiProviderAdapter } from "./adapters/interface";
+import type {
+  AdapterExecutionResult,
+  AdapterStreamChunk,
+  AiProviderAdapter,
+} from "./adapters/interface";
 import { CircuitBreakerRegistry } from "./circuit-breaker";
 import {
   AiGatewayError,
@@ -85,6 +89,17 @@ export interface RouterExecutionOutcome<TJob extends AiJobType = AiJobType> {
   model: string;
   fallbackTriggered: boolean;
   attempts: number;
+}
+
+export interface RouterStreamEvent {
+  type: "start" | "delta" | "complete";
+  provider: AiProviderId;
+  model: string;
+  fallbackTriggered: boolean;
+  attempts: number;
+  text?: string;
+  usage?: AdapterExecutionResult["usage"];
+  finishReason?: Extract<AdapterStreamChunk, { type: "complete" }>["finishReason"];
 }
 
 export class AiRouter {
@@ -252,6 +267,207 @@ export class AiRouter {
         model: fallbackModel,
       });
     }
+  }
+
+  /**
+   * Streams tokens through primary -> fallback routing.
+   * Failover is permitted ONLY before the first text chunk has been emitted so output
+   * never mixes partial responses from two different models.
+   */
+  async *routeAndExecuteStream<TJob extends AiJobType>(
+    request: AiGatewayRequest<TJob>,
+    options?: AiGatewayOptions,
+  ): AsyncIterable<RouterStreamEvent> {
+    const route = this.getRoute(request.jobType);
+    if (!route) {
+      throw new AiGatewayError({
+        message: `No route defined for job type: ${request.jobType}`,
+        category: "INVALID_REQUEST",
+        retryable: false,
+      });
+    }
+
+    const primaryProviderId = options?.forceProvider ?? route.primaryProvider;
+    const primaryModel = options?.forceModel ?? route.primaryModel;
+    const timeoutMs = options?.timeoutMs ?? route.defaultTimeoutMs;
+    const signal = options?.signal;
+
+    let attempts = 0;
+
+    const primaryAdapter = this.adapters.get(primaryProviderId);
+    const primaryBreaker = this.circuitBreakers.get(primaryProviderId);
+    const isPrimaryUsable =
+      primaryAdapter && primaryAdapter.isConfigured() && primaryBreaker.canExecute();
+
+    if (isPrimaryUsable) {
+      attempts++;
+      let emittedDelta = false;
+      try {
+        yield {
+          type: "start",
+          provider: primaryProviderId,
+          model: primaryModel,
+          fallbackTriggered: false,
+          attempts,
+        };
+
+        for await (const chunk of this.streamFromAdapter(
+          primaryAdapter,
+          request,
+          primaryModel,
+          timeoutMs,
+          signal,
+        )) {
+          if (chunk.type === "delta") {
+            emittedDelta = true;
+            yield {
+              type: "delta",
+              provider: primaryProviderId,
+              model: primaryModel,
+              fallbackTriggered: false,
+              attempts,
+              text: chunk.text,
+            };
+          } else {
+            primaryBreaker.recordSuccess();
+            yield {
+              type: "complete",
+              provider: primaryProviderId,
+              model: primaryModel,
+              fallbackTriggered: false,
+              attempts,
+              usage: chunk.usage,
+              finishReason: chunk.finishReason,
+            };
+            return;
+          }
+        }
+        primaryBreaker.recordSuccess();
+        return;
+      } catch (primaryError) {
+        primaryBreaker.recordFailure();
+        const normalized = normalizeProviderError({
+          error: primaryError,
+          provider: primaryProviderId,
+          model: primaryModel,
+        });
+
+        // If client aborted, forced provider, non-retryable validation error, or chunks already streamed -> fail immediately
+        if (
+          signal?.aborted ||
+          emittedDelta ||
+          options?.forceProvider ||
+          normalized.category === "INVALID_REQUEST" ||
+          normalized.category === "BUDGET_EXCEEDED" ||
+          normalized.category === "TENANT_RESTRICTED"
+        ) {
+          throw normalized;
+        }
+      }
+    } else if (options?.forceProvider) {
+      if (!primaryAdapter?.isConfigured()) {
+        throw new AiAuthenticationError(
+          `Forced provider '${primaryProviderId}' is not configured`,
+          primaryProviderId,
+        );
+      }
+      throw new AiCircuitBreakerError(primaryProviderId);
+    }
+
+    // Fallback provider execution
+    const fallbackProviderId = route.fallbackProvider;
+    const fallbackModel = route.fallbackModel;
+    const fallbackAdapter = this.adapters.get(fallbackProviderId);
+    const fallbackBreaker = this.circuitBreakers.get(fallbackProviderId);
+
+    if (!fallbackAdapter || !fallbackAdapter.isConfigured()) {
+      throw new AiAuthenticationError(
+        `Both primary and fallback provider '${fallbackProviderId}' are unavailable or unconfigured`,
+        fallbackProviderId,
+      );
+    }
+
+    if (!fallbackBreaker.canExecute()) {
+      throw new AiCircuitBreakerError(fallbackProviderId);
+    }
+
+    attempts++;
+    try {
+      yield {
+        type: "start",
+        provider: fallbackProviderId,
+        model: fallbackModel,
+        fallbackTriggered: true,
+        attempts,
+      };
+
+      for await (const chunk of this.streamFromAdapter(
+        fallbackAdapter,
+        request,
+        fallbackModel,
+        timeoutMs,
+        signal,
+      )) {
+        if (chunk.type === "delta") {
+          yield {
+            type: "delta",
+            provider: fallbackProviderId,
+            model: fallbackModel,
+            fallbackTriggered: true,
+            attempts,
+            text: chunk.text,
+          };
+        } else {
+          fallbackBreaker.recordSuccess();
+          yield {
+            type: "complete",
+            provider: fallbackProviderId,
+            model: fallbackModel,
+            fallbackTriggered: true,
+            attempts,
+            usage: chunk.usage,
+            finishReason: chunk.finishReason,
+          };
+          return;
+        }
+      }
+      fallbackBreaker.recordSuccess();
+    } catch (fallbackError) {
+      fallbackBreaker.recordFailure();
+      throw normalizeProviderError({
+        error: fallbackError,
+        provider: fallbackProviderId,
+        model: fallbackModel,
+      });
+    }
+  }
+
+  private async *streamFromAdapter<TJob extends AiJobType>(
+    adapter: AiProviderAdapter,
+    request: AiGatewayRequest<TJob>,
+    model: string,
+    timeoutMs: number,
+    signal?: AbortSignal,
+  ): AsyncIterable<AdapterStreamChunk> {
+    if (adapter.executeStream) {
+      yield* adapter.executeStream(request, model, { timeoutMs, signal });
+      return;
+    }
+
+    const res = await adapter.execute(request, model, timeoutMs);
+    const text =
+      request.jobType === "chat"
+        ? ((res.data as { reply?: string }).reply ?? "")
+        : JSON.stringify(res.data);
+
+    if (text) {
+      yield { type: "delta", text };
+    }
+    yield {
+      type: "complete",
+      finishReason: "stop",
+      usage: res.usage,
+    };
   }
 
   private async executeWithRetry<TJob extends AiJobType>(

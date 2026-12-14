@@ -2,6 +2,7 @@ import {
   type AiJobType,
   type AiGatewayRequest,
   type AiGatewayResponse,
+  type AiStreamEvent,
   ChatJobPayloadSchema,
   SitePlanJobPayloadSchema,
   CopyJobPayloadSchema,
@@ -11,7 +12,12 @@ import {
   TranslateJobPayloadSchema,
 } from "./types";
 import { deepRedactPii, validateImageExtractionInput } from "./privacy";
-import { AiInvalidRequestError, AiTenantAuthorizationError, sanitizeSecretText } from "./errors";
+import {
+  AiInvalidRequestError,
+  AiTenantAuthorizationError,
+  normalizeProviderError,
+  sanitizeSecretText,
+} from "./errors";
 import { AiRouter } from "./router";
 import { type IAiBudgetTracker, InMemoryAiBudgetTracker } from "./accounting";
 import { MockAiProviderAdapter } from "./adapters/mock";
@@ -160,6 +166,183 @@ export class AiGatewayService {
       }
 
       throw error;
+    }
+  }
+
+  /**
+   * Streams normalized response events (`meta`, `text-delta`, `done`, `error`)
+   * with full pre-flight tenant authorization, PII redaction, versioned prompt
+   * assembly, atomic budget reservation, and guaranteed resource cleanup.
+   */
+  async *executeStream<TJob extends AiJobType>(
+    request: AiGatewayRequest<TJob>,
+  ): AsyncIterable<AiStreamEvent> {
+    const startTime = Date.now();
+    const requestId =
+      request.requestId || `req_${Date.now()}_${Math.random().toString(36).substring(2, 9)}`;
+    const traceId =
+      request.traceId || `trc_${Date.now()}_${Math.random().toString(36).substring(2, 9)}`;
+
+    // 1. Pre-flight auth, payload validation, PII redaction & prompt assembly
+    this.assertTenantAuthorization(request.tenant);
+    const validatedPayload = this.validateJobPayload(request.jobType, request.payload);
+
+    let sanitizedPayload = validatedPayload;
+    let piiRedacted = false;
+    if (request.options?.redactPii !== false) {
+      const { data, totalRedactions } = deepRedactPii(validatedPayload);
+      sanitizedPayload = data;
+      piiRedacted = totalRedactions > 0;
+    }
+
+    const tenantRole = this.mapTenantRole(request.tenant.role);
+    const assembledPrompt =
+      request.assembledPrompt ??
+      this.promptRegistry.assemblePrompt({
+        jobType: request.jobType,
+        payload: sanitizedPayload,
+        context: {
+          userRole: tenantRole,
+          ...request.options?.promptContext,
+        },
+        promptVersion: request.options?.promptVersion,
+        personaVersion: request.options?.personaVersion,
+        redactPersonalData: request.options?.redactPii !== false,
+      });
+
+    piiRedacted = piiRedacted || assembledPrompt.redactionApplied;
+
+    // 2. Atomic budget reservation
+    const estimatedCostMicroRupees = this.estimateJobCostMicroRupees(request.jobType);
+    const reservation = await this.budgetTracker.reserve(request.tenant, estimatedCostMicroRupees);
+
+    let settled = false;
+    let deltaIndex = 0;
+    let accumulatedReply = "";
+    let lastProvider = this.router.getRoute(request.jobType)?.primaryProvider ?? "mock";
+    let lastModel = this.router.getRoute(request.jobType)?.primaryModel ?? "mock-model";
+    let fallbackTriggered = false;
+    let attempts = 1;
+
+    try {
+      for await (const event of this.router.routeAndExecuteStream(
+        {
+          ...request,
+          payload: sanitizedPayload,
+          requestId,
+          traceId,
+          assembledPrompt,
+        },
+        request.options,
+      )) {
+        lastProvider = event.provider;
+        lastModel = event.model;
+        fallbackTriggered = event.fallbackTriggered;
+        attempts = event.attempts;
+
+        if (event.type === "start") {
+          yield {
+            type: "meta",
+            requestId,
+            traceId,
+            provider: event.provider,
+            model: event.model,
+            promptVersion: assembledPrompt.promptVersion,
+            personaVersion: assembledPrompt.personaVersion,
+            promptFingerprint: assembledPrompt.promptHash,
+            fallbackTriggered: event.fallbackTriggered,
+            piiRedacted,
+            timestamp: new Date().toISOString(),
+          };
+        } else if (event.type === "delta" && event.text) {
+          accumulatedReply += event.text;
+          yield {
+            type: "text-delta",
+            delta: event.text,
+            index: deltaIndex++,
+          };
+        } else if (event.type === "complete") {
+          const usage = event.usage ?? {
+            promptTokens: 0,
+            completionTokens: 0,
+            totalTokens: 0,
+            costMicroRupees: 0,
+          };
+          await this.budgetTracker.settle(reservation, usage.costMicroRupees);
+          settled = true;
+
+          yield {
+            type: "done",
+            reply: accumulatedReply,
+            finishReason: event.finishReason ?? "stop",
+            usage,
+            latencyMs: Date.now() - startTime,
+            provider: event.provider,
+            model: event.model,
+            fallbackTriggered: event.fallbackTriggered,
+            attempts: event.attempts,
+            requestId,
+            traceId,
+            promptVersion: assembledPrompt.promptVersion,
+            personaVersion: assembledPrompt.personaVersion,
+            promptFingerprint: assembledPrompt.promptHash,
+          };
+          return;
+        }
+      }
+
+      if (!settled) {
+        const cancelled = Boolean(request.options?.signal?.aborted);
+        await this.budgetTracker.release(reservation);
+        settled = true;
+        yield {
+          type: "done",
+          reply: accumulatedReply,
+          finishReason: cancelled ? "cancelled" : "stop",
+          usage: {
+            promptTokens: 0,
+            completionTokens: 0,
+            totalTokens: 0,
+            costMicroRupees: 0,
+          },
+          latencyMs: Date.now() - startTime,
+          provider: lastProvider,
+          model: lastModel,
+          fallbackTriggered,
+          attempts,
+          requestId,
+          traceId,
+          promptVersion: assembledPrompt.promptVersion,
+          personaVersion: assembledPrompt.personaVersion,
+          promptFingerprint: assembledPrompt.promptHash,
+        };
+      }
+    } catch (error) {
+      if (!settled) {
+        await this.budgetTracker.release(reservation);
+        settled = true;
+      }
+
+      const normalized = normalizeProviderError({
+        error,
+        provider: lastProvider,
+        model: lastModel,
+      });
+
+      yield {
+        type: "error",
+        code: normalized.category,
+        category: normalized.category,
+        message: sanitizeSecretText(normalized.message),
+        retryable: normalized.retryable,
+        requestId,
+        traceId,
+        ...(accumulatedReply ? { partialReply: accumulatedReply } : {}),
+      };
+    } finally {
+      if (!settled) {
+        await this.budgetTracker.release(reservation);
+      }
     }
   }
 

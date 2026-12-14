@@ -1,10 +1,49 @@
 # VyapOne Build Progress
 
 **Current phase:** P5 — Vya AI gateway and website builder (`IN_PROGRESS`)  
-**Completed tasks:** VO-000, VO-001, VO-002, VO-003, VO-004, VO-005, VO-006, VO-010, VO-011, VO-012, VO-013, VO-014, VO-015, VO-016, VO-017, VO-018, VO-019, VO-020, VO-021, VO-022, VO-023, VO-024, VO-025, VO-026, VO-027, VO-028, VO-030, VO-031, VO-032, VO-033, VO-034, VO-040, VO-041, VO-042, VO-043, VO-044, VO-045, VO-046, VO-047, VO-048, VO-049, VO-050, VO-051  
-**Latest task:** VO-051 — Version Vya persona, prompts and evaluation set  
-**Next task:** VO-052 — Build conversation orchestrator and streaming  
-**Project status:** VYA PERSONA, VERSIONED PROMPT REGISTRY & 70-CASE GOLDEN EVALUATION SUITE COMPLETED / FULL SUITE PASSING (120 FILES, 1456 TESTS) / PRODUCTION BUILD PASSING
+**Completed tasks:** VO-000, VO-001, VO-002, VO-003, VO-004, VO-005, VO-006, VO-010, VO-011, VO-012, VO-013, VO-014, VO-015, VO-016, VO-017, VO-018, VO-019, VO-020, VO-021, VO-022, VO-023, VO-024, VO-025, VO-026, VO-027, VO-028, VO-030, VO-031, VO-032, VO-033, VO-034, VO-040, VO-041, VO-042, VO-043, VO-044, VO-045, VO-046, VO-047, VO-048, VO-049, VO-050, VO-051, VO-052  
+**Latest task:** VO-052 — Build conversation orchestrator and streaming  
+**Next task:** VO-053 — Implement read-only business tools  
+**Project status:** VYA CONVERSATION ORCHESTRATOR & STREAMING COMPLETED / FULL SUITE PASSING (122 FILES, 1474 TESTS) / BUILD PASSING
+
+## Task Report: VO-052 — Build Conversation Orchestrator and Streaming
+
+- **Summary:** Implemented the authenticated, tenant-isolated Vya conversation orchestration layer and Web-Standards Server-Sent Events (SSE) streaming pipeline integrated directly with the VO-050 AI Gateway and VO-051 Prompt Registry (`PRD FINAL v2 §6.9, §6.12, §6.18, §6.19, §16, §17`, `ADR-007`, `ADR-029`, `ADR-030`, `ADR-031`).
+  1. **Gateway & Provider Streaming (`src/lib/ai/types.ts`, `router.ts`, `gateway.ts`, `adapters/`):** Extended `AiProviderAdapter` (`executeStream`), `AnthropicProviderAdapter`, `GeminiProviderAdapter`, and `MockAiProviderAdapter` with Cloudflare-Workers-compatible Fetch `ReadableStream` SSE parsing (`sse-parser.ts`) and `AbortSignal` timeout composition. Added `AiRouter.routeAndExecuteStream` (supporting transparent pre-first-delta failover and safe mid-stream error halting without mixing models) and `AiGatewayService.executeStream` (performing pre-flight auth, PII redaction, prompt assembly, atomic budget reservation, and guaranteed resource release on completion, failure, or cancellation).
+  2. **Context Assembler (`src/lib/ai/orchestrator/context-assembler.ts`):** Enforces workspace/business scoping, caps recent history (max 20 turns / 12,000 char budget), blocks client-supplied `system` role spoofing, redacts PII/secrets, injects sanitized shop/screen metadata, and invokes `PromptRegistry` (`vya.chat.v1`, `vya.persona.v1`).
+  3. **Orchestrator, Rate Limiter & SSE Framing (`src/lib/ai/orchestrator/orchestrator.ts`, `rate-limiter.ts`, `sse.ts`, `http-handler.ts`, `src/app/api/vya/chat/route.ts`):** Enforces server-side authentication and tenancy (`assertBusinessAccess`), resolves subscription plan tier, applies sliding-window per-user/per-business rate limits, exposes W3C SSE (`text/event-stream`) and non-streaming JSON via `POST /api/vya/chat`, and propagates client disconnects/abort signals cleanly.
+  4. **Persistence Policy (`src/lib/ai/orchestrator/store.ts`, `docs/DECISION_REGISTER.md`):** Defined `IConversationStore` port and fail-closed `UnprovisionedDurableConversationStore` (returning HTTP `501 PERSISTENCE_SCHEMA_REQUIRED`) plus test-only `InMemoryConversationStore` with strict `workspaceId`+`businessId` scoping. Stopped PostgreSQL migration creation and documented `conversations`, `conversation_turns`, `business_memories`, and `ai_actions` schema/RLS design in `ADR-031` pending database approval.
+- **Files created/modified:**
+  - `src/lib/ai/adapters/sse-parser.ts`
+  - `src/lib/ai/adapters/interface.ts`
+  - `src/lib/ai/adapters/mock.ts`
+  - `src/lib/ai/adapters/anthropic.ts`
+  - `src/lib/ai/adapters/gemini.ts`
+  - `src/lib/ai/adapters/index.ts`
+  - `src/lib/ai/types.ts`
+  - `src/lib/ai/router.ts`
+  - `src/lib/ai/gateway.ts`
+  - `src/lib/ai/index.ts`
+  - `src/lib/ai/orchestrator/types.ts`
+  - `src/lib/ai/orchestrator/store.ts`
+  - `src/lib/ai/orchestrator/rate-limiter.ts`
+  - `src/lib/ai/orchestrator/context-assembler.ts`
+  - `src/lib/ai/orchestrator/sse.ts`
+  - `src/lib/ai/orchestrator/orchestrator.ts`
+  - `src/lib/ai/orchestrator/http-handler.ts`
+  - `src/lib/ai/orchestrator/index.ts`
+  - `src/app/api/vya/chat/route.ts`
+  - `tests/unit/ai/streaming.test.ts`
+  - `tests/unit/ai/orchestrator.test.ts`
+  - `docs/TASK_BACKLOG.md`
+  - `docs/DECISION_REGISTER.md`
+  - `docs/CHANGELOG.md`
+  - `docs/PROGRESS.md`
+- **Verification:**
+  - Focused AI Vitest suite (`tests/unit/ai/`): 11 test files, 82 tests passing (all streaming/provider tests mocked cleanly offline).
+  - Full Vitest suite: 122 test files, 1,474 tests passing (exit code 0).
+  - TypeScript (`tsc --noEmit`): 0 errors (exit code 0).
+  - Production Next.js build (`node scripts/build.mjs`): succeeded cleanly (41/41 static pages + dynamic `/api/vya/chat`, exit code 0).
 
 ## Task Report: VO-051 — Version Vya Persona, Prompts and Evaluation Set
 

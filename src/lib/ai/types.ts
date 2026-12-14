@@ -234,6 +234,7 @@ export interface AiGatewayOptions {
   promptVersion?: string;
   personaVersion?: string;
   promptContext?: PromptContextVariablesInput;
+  signal?: AbortSignal;
 }
 
 /**
@@ -279,3 +280,54 @@ export interface AiGatewayResponse<TJob extends AiJobType = AiJobType> {
   personaVersion?: string;
   promptFingerprint?: string;
 }
+
+export type AiFinishReason = "stop" | "length" | "tool_calls" | "cancelled" | "unknown";
+
+/**
+ * Normalized Gateway Streaming Events (Web Standards / SSE / Cloudflare Workers compatible)
+ */
+export type AiStreamEvent =
+  | {
+      type: "meta";
+      requestId: string;
+      traceId: string;
+      provider: AiProviderId;
+      model: string;
+      promptVersion?: string;
+      personaVersion?: string;
+      promptFingerprint?: string;
+      fallbackTriggered: boolean;
+      piiRedacted: boolean;
+      timestamp: string;
+    }
+  | {
+      type: "text-delta";
+      delta: string;
+      index: number;
+    }
+  | {
+      type: "done";
+      reply: string;
+      finishReason: AiFinishReason;
+      usage: AiUsageMetadata;
+      latencyMs: number;
+      provider: AiProviderId;
+      model: string;
+      fallbackTriggered: boolean;
+      attempts: number;
+      requestId: string;
+      traceId: string;
+      promptVersion?: string;
+      personaVersion?: string;
+      promptFingerprint?: string;
+    }
+  | {
+      type: "error";
+      code: string;
+      category: string;
+      message: string;
+      retryable: boolean;
+      requestId: string;
+      traceId: string;
+      partialReply?: string;
+    };
