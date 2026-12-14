@@ -1,10 +1,40 @@
 # VyapOne Build Progress
 
 **Current phase:** P5 — Vya AI gateway and website builder (`IN_PROGRESS`)  
-**Completed tasks:** VO-000, VO-001, VO-002, VO-003, VO-004, VO-005, VO-006, VO-010, VO-011, VO-012, VO-013, VO-014, VO-015, VO-016, VO-017, VO-018, VO-019, VO-020, VO-021, VO-022, VO-023, VO-024, VO-025, VO-026, VO-027, VO-028, VO-030, VO-031, VO-032, VO-033, VO-034, VO-040, VO-041, VO-042, VO-043, VO-044, VO-045, VO-046, VO-047, VO-048, VO-049, VO-050, VO-051, VO-052, VO-053  
-**Latest task:** VO-053 — Implement read-only business tools  
-**Next task:** VO-054 — Implement proposal generation  
-**Project status:** VYA READ-ONLY BUSINESS TOOLS COMPLETED / AI SUITE PASSING (12 FILES, 101 TESTS) / FULL SUITE EXIT 0 (123 TEST FILES, 1,493 LISTED TESTS) / BUILD PASSING
+**Completed tasks:** VO-000, VO-001, VO-002, VO-003, VO-004, VO-005, VO-006, VO-010, VO-011, VO-012, VO-013, VO-014, VO-015, VO-016, VO-017, VO-018, VO-019, VO-020, VO-021, VO-022, VO-023, VO-024, VO-025, VO-026, VO-027, VO-028, VO-030, VO-031, VO-032, VO-033, VO-034, VO-040, VO-041, VO-042, VO-043, VO-044, VO-045, VO-046, VO-047, VO-048, VO-049, VO-050, VO-051, VO-052, VO-053, VO-054  
+**Latest task:** VO-054 — Implement proposal generation  
+**Next task:** VO-055 — Implement photo/document to catalogue extraction  
+**Project status:** VYA PROPOSAL GENERATION COMPLETED / FULL SUITE PASSING (124 TEST FILES, 1,502 TESTS) / BUILD PASSING
+
+## Task Report: VO-054 — Implement Proposal Generation
+
+- **Summary:** Implemented structured, schema-validated, review-gated Vya proposal generation (`src/lib/ai/proposals/`) grounded in verified business facts, `VO-053` read-only tools, subscription plan entitlements, and `VO-050` AI Gateway execution (`PRD FINAL v2 §5.3, §6.2, §6.4`, `ADR-007`, `ADR-011`, `ADR-024`, `ADR-033`).
+  1. **Request & Structured Output Schemas (`src/lib/ai/proposals/types.ts`):** Defined strict `ProposalGenerationRequestSchema` and comprehensive `BusinessProposalSchema` (`v1`) containing `pages` (validated strictly against the 13 approved block types), `modules`, `actions` (`customerActions` + `dashboardFunctions`), `designDirection`, `groundedOfferings` (minor-unit prices sourced strictly from DB or flagged `unpriced_requires_confirmation`), `taxAndTermsNote` (`server_tax_engine_only`), `missingFacts`, `planImpact` (`isPricingHypothesis: true` per `ADR-011`), `setupDependencies`, `reviewActions`, and draft safety flags (`status: "draft_pending_review"`, `requiresUserReview: true`, `isIssuedDocument: false`).
+  2. **Versioned Vya Proposal Prompt (`src/lib/ai/proposals/prompt.ts`, `src/lib/ai/prompts/types.ts`):** Added `buildProposalAssembledPrompt()` using `vya.proposal.v1`, `vya.persona.v1`, and all 7 VO-051 safety fragments, redacting PII/secrets and fencing untrusted requirements & tool snapshots inside `<document>` blocks while failing closed on unsupported versions.
+  3. **Fact Grounding & Safety Verifier (`src/lib/ai/proposals/grounder.ts`):** Implemented `collectGroundedProposalFacts()` (reusing `VO-053` `get_business_profile` and `search_catalogue`, `resolveWorkspacePlan()`, `CANONICAL_MODULES`, `DEFAULT_NICHE_MANIFESTS`, and `CANONICAL_THEMES`) and `reconcileAndValidateProposal()` (rejecting unapproved blocks, raw code/scripts, ungrounded price/GST inventions, and false unexecuted-action claims).
+  4. **Service, Orchestrator Wiring & Draft Store (`src/lib/ai/proposals/service.ts`, `store.ts`, `src/lib/ai/orchestrator/orchestrator.ts`, `src/lib/ai/index.ts`, `docs/DECISION_REGISTER.md`):** Built `ProposalGenerationService` calling `AiGatewayService.execute({ jobType: "site_plan" })` with integer micro-rupee budget accounting, exposed `ConversationOrchestrator.generateProposal()`, defined fail-closed `UnprovisionedDurableProposalStore` (`501 PROPOSAL_PERSISTENCE_SCHEMA_REQUIRED`) + test-only `InMemoryProposalDraftStore`, and documented deferred `business_proposals` persistence schema in `ADR-033`.
+- **Files created/modified:**
+  - `src/lib/ai/proposals/types.ts`
+  - `src/lib/ai/proposals/prompt.ts`
+  - `src/lib/ai/proposals/store.ts`
+  - `src/lib/ai/proposals/grounder.ts`
+  - `src/lib/ai/proposals/service.ts`
+  - `src/lib/ai/proposals/index.ts`
+  - `src/lib/ai/prompts/types.ts`
+  - `src/lib/ai/index.ts`
+  - `src/lib/ai/orchestrator/orchestrator.ts`
+  - `tests/unit/ai/proposals.test.ts`
+  - `docs/TASK_BACKLOG.md`
+  - `docs/DECISION_REGISTER.md`
+  - `docs/CHANGELOG.md`
+  - `docs/PROGRESS.md`
+- **Verification:**
+  - Prettier check (all touched VO-054 TS files): exit code `0`.
+  - TypeScript (`node ./node_modules/typescript/bin/tsc --noEmit`): 0 errors (exit code `0`).
+  - ESLint (`cmd /c "node_modules\.bin\eslint.CMD ."`): 0 errors, 4 pre-existing `no-console` warnings in `scripts/build.mjs` (exit code `0`).
+  - Focused AI Vitest (`tests/unit/ai`): `13 passed (13)` files, `110 passed (110)` tests (incl. 9 new tests in `tests/unit/ai/proposals.test.ts`; mocked Supabase/providers, exit code `0`).
+  - Full Vitest suite (`$env:CI="true"; node ./node_modules/vitest/vitest.mjs run`): `124 passed (124)` files, `1,502 passed (1,502)` tests (exit code `0`, incl. `tests/unit/ci/cloudflare-validation.test.ts`).
+  - Production Next.js build (`node scripts/build.mjs`): succeeded cleanly (41/41 static pages + dynamic `/api/vya/chat`, exit code `0`; OpenNext packaging targets Linux CI).
 
 ## Task Report: VO-053 — Implement Read-Only Business Tools
 

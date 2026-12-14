@@ -158,7 +158,7 @@ export interface PromptTemplateDefinition {
 export interface AssembledPrompt {
   readonly jobType: AiJobType;
   readonly personaVersion: PersonaVersion;
-  readonly promptVersion: PromptVersion;
+  readonly promptVersion: PromptVersion | "vya.proposal.v1";
   readonly promptHash: string;
   readonly channel: PromptChannel;
   readonly language: SupportedLanguage;

@@ -9,6 +9,11 @@ import {
   type PromptChannel,
   type SupportedLanguage,
 } from "../prompts/types";
+import {
+  ProposalGenerationService,
+  type ProposalGenerationRequestInput,
+  type ProposalGenerationResult,
+} from "../proposals";
 import { getReadOnlyToolRegistry, type ReadOnlyToolRegistry } from "../tools/registry";
 import {
   MAX_TOOL_ROUNDS_PER_TURN,
@@ -41,6 +46,7 @@ export interface ConversationOrchestratorConfig {
   rateLimiter?: IConversationRateLimiter;
   authorizer?: IConversationAuthorizer;
   toolRegistry?: ReadOnlyToolRegistry;
+  proposalService?: ProposalGenerationService;
   supabase?: SupabaseClient<Database>;
 }
 
@@ -56,6 +62,7 @@ export class ConversationOrchestrator {
   private readonly rateLimiter: IConversationRateLimiter;
   private readonly authorizer?: IConversationAuthorizer;
   private readonly toolRegistry: ReadOnlyToolRegistry;
+  private readonly proposalService: ProposalGenerationService;
   private readonly supabase?: SupabaseClient<Database>;
 
   constructor(config: ConversationOrchestratorConfig = {}) {
@@ -67,10 +74,36 @@ export class ConversationOrchestrator {
     this.authorizer = config.authorizer;
     this.toolRegistry = config.toolRegistry ?? getReadOnlyToolRegistry();
     this.supabase = config.supabase;
+    this.proposalService =
+      config.proposalService ??
+      new ProposalGenerationService({
+        gateway: this.gateway,
+        toolRegistry: this.toolRegistry,
+        authorizer: this.authorizer,
+        supabase: this.supabase,
+      });
   }
 
   getToolRegistry(): ReadOnlyToolRegistry {
     return this.toolRegistry;
+  }
+
+  getProposalService(): ProposalGenerationService {
+    return this.proposalService;
+  }
+
+  /**
+   * Generates a structured, review-gated pre-build proposal grounded in verified business
+   * profile, VO-053 read-only tools, niche defaults, and workspace plan entitlements.
+   */
+  async generateProposal(
+    rawRequest: ProposalGenerationRequestInput,
+    signal?: AbortSignal,
+  ): Promise<ProposalGenerationResult> {
+    return this.proposalService.generateProposal(rawRequest, {
+      signal,
+      supabaseOverride: this.supabase,
+    });
   }
 
   /**

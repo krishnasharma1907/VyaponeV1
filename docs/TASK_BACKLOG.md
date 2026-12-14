@@ -388,13 +388,13 @@
 
 **Status:** `DONE`
 
-### [ ] VO-054 — Implement proposal generation
+### [x] VO-054 — Implement proposal generation
 
 **Scope:** Create structured proposal output: pages, modules, actions, design direction, missing facts, plan impact and setup dependencies.
 
 **Acceptance:** Proposal uses supplied/confirmed facts, validates against schemas and requires user review.
 
-**Status:** `NOT_STARTED`
+**Status:** `DONE`
 
 ### [ ] VO-055 — Implement photo/document to catalogue extraction
 
