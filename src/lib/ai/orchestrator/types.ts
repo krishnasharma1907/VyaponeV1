@@ -8,6 +8,11 @@ import {
   type SupportedLanguage,
 } from "../prompts/types";
 import type { AiFinishReason, AiProviderId, AiUsageMetadata, ChatMessage } from "../types";
+import {
+  MAX_TOOL_ROUNDS_PER_TURN,
+  OrchestratorToolCallRequestSchema,
+  type ToolInvocationResult,
+} from "../tools/types";
 
 export const MAX_RECENT_TURNS = 20;
 export const MAX_CONTEXT_CHAR_BUDGET = 12_000;
@@ -52,6 +57,7 @@ export const OrchestratorTurnRequestSchema = z
     promptVersion: z.string().trim().max(64).optional(),
     personaVersion: z.string().trim().max(64).optional(),
     timeoutMs: z.number().int().min(1000).max(60_000).optional(),
+    toolCalls: z.array(OrchestratorToolCallRequestSchema).max(MAX_TOOL_ROUNDS_PER_TURN).optional(),
     requestId: z.string().trim().max(80).optional(),
     traceId: z.string().trim().max(80).optional(),
   })
@@ -135,4 +141,5 @@ export interface OrchestratorExecutionResult {
   readonly traceId: string;
   readonly persisted: boolean;
   readonly cancelled: boolean;
+  readonly toolResults?: readonly ToolInvocationResult[];
 }

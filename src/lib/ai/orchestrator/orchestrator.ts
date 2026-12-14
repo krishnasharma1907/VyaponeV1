@@ -4,7 +4,19 @@ import { normalizePlanId } from "@/lib/plans/constants";
 import type { Database } from "@/lib/supabase/types";
 import { AiInvalidRequestError } from "../errors";
 import { AiGatewayService, getAiGateway } from "../gateway";
-import { SupportedLanguageSchema, type SupportedLanguage } from "../prompts/types";
+import {
+  SupportedLanguageSchema,
+  type PromptChannel,
+  type SupportedLanguage,
+} from "../prompts/types";
+import { getReadOnlyToolRegistry, type ReadOnlyToolRegistry } from "../tools/registry";
+import {
+  MAX_TOOL_ROUNDS_PER_TURN,
+  OrchestratorToolCallRequestSchema,
+  type OrchestratorToolCallRequest,
+  type ToolExecutionContext,
+  type ToolInvocationResult,
+} from "../tools/types";
 import type { AiStreamEvent, AiTenantContext } from "../types";
 import { ContextAssembler } from "./context-assembler";
 import { InMemoryConversationRateLimiter, type IConversationRateLimiter } from "./rate-limiter";
@@ -28,6 +40,7 @@ export interface ConversationOrchestratorConfig {
   conversationStore?: IConversationStore;
   rateLimiter?: IConversationRateLimiter;
   authorizer?: IConversationAuthorizer;
+  toolRegistry?: ReadOnlyToolRegistry;
   supabase?: SupabaseClient<Database>;
 }
 
@@ -42,6 +55,7 @@ export class ConversationOrchestrator {
   private readonly conversationStore: IConversationStore;
   private readonly rateLimiter: IConversationRateLimiter;
   private readonly authorizer?: IConversationAuthorizer;
+  private readonly toolRegistry: ReadOnlyToolRegistry;
   private readonly supabase?: SupabaseClient<Database>;
 
   constructor(config: ConversationOrchestratorConfig = {}) {
@@ -51,7 +65,105 @@ export class ConversationOrchestrator {
       config.conversationStore ?? new UnprovisionedDurableConversationStore();
     this.rateLimiter = config.rateLimiter ?? new InMemoryConversationRateLimiter();
     this.authorizer = config.authorizer;
+    this.toolRegistry = config.toolRegistry ?? getReadOnlyToolRegistry();
     this.supabase = config.supabase;
+  }
+
+  getToolRegistry(): ReadOnlyToolRegistry {
+    return this.toolRegistry;
+  }
+
+  /**
+   * Executes a single read-only business tool call independently with full server-side
+   * actor authorization, tenant scoping, input/output Zod checks, and trace propagation.
+   */
+  async executeReadOnlyTool(
+    rawToolCall: OrchestratorToolCallRequest,
+    params: {
+      businessId: string;
+      locationId?: string;
+      channel?: PromptChannel;
+      requestId?: string;
+      traceId?: string;
+      supabaseOverride?: SupabaseClient<Database>;
+    },
+  ): Promise<ToolInvocationResult> {
+    const startedAt = Date.now();
+    const requestId = params.requestId ?? generateId("req");
+    const traceId = params.traceId ?? generateId("trc");
+    const parsedCall = OrchestratorToolCallRequestSchema.safeParse(rawToolCall);
+    if (!parsedCall.success) {
+      return {
+        ok: false,
+        toolName:
+          typeof (rawToolCall as { toolName?: unknown })?.toolName === "string"
+            ? (rawToolCall as { toolName: string }).toolName
+            : "unknown",
+        code: "INVALID_TOOL_CALL",
+        message: "Malformed tool call payload",
+        statusCode: 400,
+        latencyMs: Date.now() - startedAt,
+        requestId,
+        traceId,
+      };
+    }
+
+    let actor: AuthorizedConversationActor;
+    try {
+      actor = await this.resolveAuthorizedActor(params.businessId, params.locationId);
+    } catch (err) {
+      if (err instanceof TenantAccessError) {
+        return {
+          ok: false,
+          toolName: parsedCall.data.toolName,
+          code: err.code,
+          message: err.message,
+          statusCode: err.status,
+          latencyMs: Date.now() - startedAt,
+          requestId,
+          traceId,
+        };
+      }
+      return {
+        ok: false,
+        toolName: parsedCall.data.toolName,
+        code: "AUTHORIZATION_FAILED",
+        message: "Unable to authorize business tool execution",
+        statusCode: 403,
+        latencyMs: Date.now() - startedAt,
+        requestId,
+        traceId,
+      };
+    }
+
+    const dbClient = params.supabaseOverride ?? this.supabase;
+    if (!dbClient) {
+      return {
+        ok: false,
+        toolName: parsedCall.data.toolName,
+        code: "UNAVAILABLE",
+        message: "Database client is required to execute business tools",
+        statusCode: 503,
+        latencyMs: Date.now() - startedAt,
+        requestId,
+        traceId,
+      };
+    }
+
+    const toolCtx: ToolExecutionContext = {
+      userId: actor.userId,
+      workspaceId: actor.workspaceId,
+      businessId: actor.businessId,
+      effectiveRole: actor.effectiveRole,
+      locationId: actor.locationId,
+      channel: params.channel ?? "app",
+      requestId,
+      traceId,
+      supabase: dbClient,
+      skipSupabaseSessionAssertion: Boolean(this.authorizer),
+    };
+
+    return this.toolRegistry.execute(parsedCall.data.toolName, parsedCall.data.arguments, toolCtx);
   }
 
   /**
@@ -86,11 +198,26 @@ export class ConversationOrchestrator {
       };
     }
 
+    const toolResults = await this.executeRequestedTools({
+      actor,
+      validated,
+      requestId,
+      traceId,
+      signal,
+    });
+
+    const allowedTools =
+      validated.toolCalls && validated.toolCalls.length > 0
+        ? this.toolRegistry.listAllowedTools(actor.effectiveRole, validated.channel)
+        : undefined;
+
     const assembled = this.contextAssembler.assemble({
       actor,
       request: validated,
       storedTurns: persistedTurns,
       storedSummary: conversation?.summary ?? null,
+      toolResults,
+      allowedTools,
     });
 
     const tenant: AiTenantContext = {
@@ -147,6 +274,7 @@ export class ConversationOrchestrator {
       promptFingerprint: response.promptFingerprint,
       persisted,
       cancelled: false,
+      ...(toolResults.length > 0 ? { toolResults } : {}),
     };
   }
 
@@ -170,11 +298,26 @@ export class ConversationOrchestrator {
 
     const { actor, conversation, persistedTurns } = await this.prepareExecution(validated);
 
+    const toolResults = await this.executeRequestedTools({
+      actor,
+      validated,
+      requestId,
+      traceId,
+      signal: externalSignal,
+    });
+
+    const allowedTools =
+      validated.toolCalls && validated.toolCalls.length > 0
+        ? this.toolRegistry.listAllowedTools(actor.effectiveRole, validated.channel)
+        : undefined;
+
     const assembled = this.contextAssembler.assemble({
       actor,
       request: validated,
       storedTurns: persistedTurns,
       storedSummary: conversation?.summary ?? null,
+      toolResults,
+      allowedTools,
     });
 
     const tenant: AiTenantContext = {
@@ -247,6 +390,58 @@ export class ConversationOrchestrator {
       traceId,
       conversationId: conversation?.id,
     };
+  }
+
+  private async executeRequestedTools(params: {
+    actor: AuthorizedConversationActor;
+    validated: OrchestratorTurnRequest;
+    requestId: string;
+    traceId: string;
+    signal?: AbortSignal;
+  }): Promise<ToolInvocationResult[]> {
+    const calls = params.validated.toolCalls;
+    if (!calls || calls.length === 0) {
+      return [];
+    }
+
+    const boundedCalls = calls.slice(0, MAX_TOOL_ROUNDS_PER_TURN);
+    const results: ToolInvocationResult[] = [];
+
+    for (const call of boundedCalls) {
+      if (params.signal?.aborted) {
+        break;
+      }
+
+      if (!this.supabase) {
+        results.push({
+          ok: false,
+          toolName: call.toolName,
+          code: "UNAVAILABLE",
+          message: "Database client is required to execute business tools",
+          statusCode: 503,
+          latencyMs: 0,
+          requestId: params.requestId,
+          traceId: params.traceId,
+        });
+        continue;
+      }
+
+      const result = await this.toolRegistry.execute(call.toolName, call.arguments ?? {}, {
+        userId: params.actor.userId,
+        workspaceId: params.actor.workspaceId,
+        businessId: params.actor.businessId,
+        effectiveRole: params.actor.effectiveRole,
+        locationId: params.actor.locationId,
+        channel: params.validated.channel,
+        requestId: params.requestId,
+        traceId: params.traceId,
+        supabase: this.supabase,
+        skipSupabaseSessionAssertion: Boolean(this.authorizer),
+      });
+      results.push(result);
+    }
+
+    return results;
   }
 
   private validateRequest(rawRequest: OrchestratorTurnRequestInput): OrchestratorTurnRequest {

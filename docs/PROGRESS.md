@@ -1,10 +1,42 @@
 # VyapOne Build Progress
 
 **Current phase:** P5 — Vya AI gateway and website builder (`IN_PROGRESS`)  
-**Completed tasks:** VO-000, VO-001, VO-002, VO-003, VO-004, VO-005, VO-006, VO-010, VO-011, VO-012, VO-013, VO-014, VO-015, VO-016, VO-017, VO-018, VO-019, VO-020, VO-021, VO-022, VO-023, VO-024, VO-025, VO-026, VO-027, VO-028, VO-030, VO-031, VO-032, VO-033, VO-034, VO-040, VO-041, VO-042, VO-043, VO-044, VO-045, VO-046, VO-047, VO-048, VO-049, VO-050, VO-051, VO-052  
-**Latest task:** VO-052 — Build conversation orchestrator and streaming  
-**Next task:** VO-053 — Implement read-only business tools  
-**Project status:** VYA CONVERSATION ORCHESTRATOR & STREAMING COMPLETED / FULL SUITE PASSING (122 FILES, 1474 TESTS) / BUILD PASSING
+**Completed tasks:** VO-000, VO-001, VO-002, VO-003, VO-004, VO-005, VO-006, VO-010, VO-011, VO-012, VO-013, VO-014, VO-015, VO-016, VO-017, VO-018, VO-019, VO-020, VO-021, VO-022, VO-023, VO-024, VO-025, VO-026, VO-027, VO-028, VO-030, VO-031, VO-032, VO-033, VO-034, VO-040, VO-041, VO-042, VO-043, VO-044, VO-045, VO-046, VO-047, VO-048, VO-049, VO-050, VO-051, VO-052, VO-053  
+**Latest task:** VO-053 — Implement read-only business tools  
+**Next task:** VO-054 — Implement proposal generation  
+**Project status:** VYA READ-ONLY BUSINESS TOOLS COMPLETED / AI SUITE PASSING (12 FILES, 101 TESTS) / FULL SUITE EXIT 0 (123 TEST FILES, 1,493 LISTED TESTS) / BUILD PASSING
+
+## Task Report: VO-053 — Implement Read-Only Business Tools
+
+- **Summary:** Implemented the schema-validated, provider-neutral, strictly read-only Vya business tools layer (`src/lib/ai/tools/`) and integrated bounded read-only tool invocation into the `VO-052` Conversation Orchestrator (`PRD FINAL v2 §6.11, §6.12, §6.16, §6.18`, `ADR-007`, `ADR-024`, `ADR-032`).
+  1. **Declarative Tool Contracts & Definitions (`src/lib/ai/tools/types.ts`, `definitions.ts`):** Defined 6 approved read-only tools decoupled from execution handlers: `get_business_profile`, `get_business_timings`, `search_catalogue`, `get_sales_summary`, `find_customer`, and `lookup_customer_safe_info`. Every tool enforces `classification: "read_only"`, explicit Zod input/output schemas, provider-neutral JSON schemas, role allow-lists, and channel restrictions (`whatsapp_customer` restricted solely to customer-safe tools).
+  2. **Sanitization, PII Masking & Prompt-Injection Fencing (`src/lib/ai/tools/sanitizer.ts`):** Added `maskPhoneNumber`, `maskEmailAddress`, PostgreSQL LIKE/PostgREST wildcard escaping (`sanitizeSearchQuery`), recursive output PII/secret scrubbing (`sanitizeToolOutputObject`), and untrusted-data `<document>` fencing (`serializeFencedToolResult`, 8,000-char limit).
+  3. **Authorized Tool Registry & Service Handlers (`src/lib/ai/tools/handlers.ts`, `registry.ts`, `index.ts`):** Implemented `ReadOnlyToolRegistry` rejecting unknown or non-`read_only` tools, verifying server-side tenancy (`assertBusinessAccess`, `getBusiness`, `getBusinessLocations`, `getBusinessModules`), enforcing manager+ reporting permissions (`business:view_reports`) on `get_sales_summary`/`find_customer`, scoping queries to verified `businessId`/`locationId`, capping sales summaries (`<= 92` days, `<= 1,000` rows, `isTruncatedAtCap`), keeping integer minor-unit verified `paid` separate from `claimed`/`received`, forcing active-storefront and available-item-only filtering on customer channels, and bounding execution latency with timeouts.
+  4. **Conversation Orchestrator Integration (`src/lib/ai/orchestrator/types.ts`, `context-assembler.ts`, `orchestrator.ts`):** Added `executeReadOnlyTool()` and bounded `toolCalls` (`MAX_TOOL_ROUNDS_PER_TURN = 5`) to `handleTurn`, `handleTurnStream`, and `POST /api/vya/chat`, feeding fenced `<document>` tool outputs into `ContextAssembler` without mutating system instructions or bypassing authentication.
+  5. **Database Dependency Policy (`docs/DECISION_REGISTER.md`):** Documented `ADR-032` recording that future per-SKU `stock_quantity` inventory, `appointments`, and high-volume `fn_get_business_sales_summary` RPC require approved PostgreSQL migrations before tool exposure.
+- **Files created/modified:**
+  - `src/lib/ai/tools/types.ts`
+  - `src/lib/ai/tools/sanitizer.ts`
+  - `src/lib/ai/tools/definitions.ts`
+  - `src/lib/ai/tools/handlers.ts`
+  - `src/lib/ai/tools/registry.ts`
+  - `src/lib/ai/tools/index.ts`
+  - `src/lib/ai/index.ts`
+  - `src/lib/ai/orchestrator/types.ts`
+  - `src/lib/ai/orchestrator/context-assembler.ts`
+  - `src/lib/ai/orchestrator/orchestrator.ts`
+  - `tests/unit/ai/tools.test.ts`
+  - `docs/TASK_BACKLOG.md`
+  - `docs/DECISION_REGISTER.md`
+  - `docs/CHANGELOG.md`
+  - `docs/PROGRESS.md`
+- **Verification:**
+  - Prettier check (`src/lib/ai/**/*.ts` touched files & `tests/unit/ai/tools.test.ts`): exit code `0`.
+  - TypeScript (`node ./node_modules/typescript/bin/tsc --noEmit`): 0 errors (exit code `0`).
+  - ESLint (`src/lib/ai`, `src/app/api`, `tests/unit/ai`): 0 errors, 0 warnings (exit code `0`); repo-wide `eslint .`: 0 errors, 4 pre-existing `no-console` warnings in `scripts/build.mjs` (exit code `0`).
+  - Focused AI Vitest (`tests/unit/ai`): 12 test files passed, 101 tests passed (including 19 new tests in `tests/unit/ai/tools.test.ts`; mocked Supabase/providers, exit code `0`).
+  - Full Vitest suite (`node ./node_modules/vitest/vitest.mjs run`): exit code `0` across 123 test files / 1,493 listed tests (including Cloudflare static validation `tests/unit/ci/cloudflare-validation.test.ts`).
+  - Production Next.js build (`node scripts/build.mjs`): succeeded cleanly (41/41 static pages + dynamic `/api/vya/chat`, exit code `0`; OpenNext packaging targets Linux CI).
 
 ## Task Report: VO-052 — Build Conversation Orchestrator and Streaming
 

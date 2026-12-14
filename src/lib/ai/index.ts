@@ -10,6 +10,7 @@ export * from "./accounting";
 export * from "./circuit-breaker";
 export * from "./prompts";
 export * from "./eval";
+export * from "./tools";
 export * from "./orchestrator";
 export * from "./adapters";
 export * from "./router";

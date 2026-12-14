@@ -380,13 +380,13 @@
 
 **Status:** `DONE`
 
-### [ ] VO-053 — Implement read-only business tools
+### [x] VO-053 — Implement read-only business tools
 
 **Scope:** Add schema-validated tools for business profile, catalogue, services, timings, summaries and customer-safe lookups.
 
 **Acceptance:** Tool permission and tenant checks run server-side; tools return only minimal required data.
 
-**Status:** `NOT_STARTED`
+**Status:** `DONE`
 
 ### [ ] VO-054 — Implement proposal generation
 
