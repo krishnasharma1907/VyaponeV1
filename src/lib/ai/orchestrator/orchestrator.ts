@@ -15,6 +15,13 @@ import {
   type CatalogueExtractionRequestInput,
 } from "../catalogue-extraction";
 import {
+  PendingActionService,
+  type ConfirmPendingActionInput,
+  type ProposeActionResponse,
+  type ProposePendingActionInput,
+  type ResolvePendingActionResponse,
+} from "../pending-actions";
+import {
   ProposalGenerationService,
   type ProposalGenerationRequestInput,
   type ProposalGenerationResult,
@@ -53,6 +60,7 @@ export interface ConversationOrchestratorConfig {
   toolRegistry?: ReadOnlyToolRegistry;
   proposalService?: ProposalGenerationService;
   extractionService?: CatalogueExtractionService;
+  pendingActionService?: PendingActionService;
   supabase?: SupabaseClient<Database>;
 }
 
@@ -70,6 +78,7 @@ export class ConversationOrchestrator {
   private readonly toolRegistry: ReadOnlyToolRegistry;
   private readonly proposalService: ProposalGenerationService;
   private readonly extractionService: CatalogueExtractionService;
+  private readonly pendingActionService: PendingActionService;
   private readonly supabase?: SupabaseClient<Database>;
 
   constructor(config: ConversationOrchestratorConfig = {}) {
@@ -96,6 +105,12 @@ export class ConversationOrchestrator {
         authorizer: this.authorizer,
         supabase: this.supabase,
       });
+    this.pendingActionService =
+      config.pendingActionService ??
+      new PendingActionService({
+        authorizer: this.authorizer,
+        supabase: this.supabase,
+      });
   }
 
   getToolRegistry(): ReadOnlyToolRegistry {
@@ -108,6 +123,27 @@ export class ConversationOrchestrator {
 
   getExtractionService(): CatalogueExtractionService {
     return this.extractionService;
+  }
+
+  getPendingActionService(): PendingActionService {
+    return this.pendingActionService;
+  }
+
+  /**
+   * Proposes an approval-gated PendingAction and ConfirmationCard without executing
+   * any material write before explicit human confirmation (`VO-056`).
+   */
+  async proposePendingAction(input: ProposePendingActionInput): Promise<ProposeActionResponse> {
+    return this.pendingActionService.proposeAction(input, this.supabase);
+  }
+
+  /**
+   * Resolves a user's explicit confirmation, rejection, or cancellation of a PendingAction (`VO-056`).
+   */
+  async resolvePendingActionConfirmation(
+    input: ConfirmPendingActionInput,
+  ): Promise<ResolvePendingActionResponse> {
+    return this.pendingActionService.confirmAndExecuteAction(input, this.supabase);
   }
 
   /**

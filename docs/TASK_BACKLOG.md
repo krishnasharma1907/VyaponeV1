@@ -404,13 +404,13 @@
 
 **Status:** `DONE`
 
-### [ ] VO-056 — Implement pending actions and confirmation cards
+### [x] VO-056 — Implement pending actions and confirmation cards
 
 **Scope:** Create PendingAction model and confirmation UX for material writes, with expiry, actor, diff and idempotency.
 
 **Acceptance:** Publish, price, payment, delete, bulk message and other material writes cannot execute without explicit confirmation.
 
-**Status:** `NOT_STARTED`
+**Status:** `DONE`
 
 ### [ ] VO-057 — Connect Vya proposals to structured site generation
 

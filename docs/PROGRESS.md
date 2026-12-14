@@ -1,10 +1,40 @@
 # VyapOne Build Progress
 
 **Current phase:** P5 — Vya AI gateway and website builder (`IN_PROGRESS`)  
-**Completed tasks:** VO-000, VO-001, VO-002, VO-003, VO-004, VO-005, VO-006, VO-010, VO-011, VO-012, VO-013, VO-014, VO-015, VO-016, VO-017, VO-018, VO-019, VO-020, VO-021, VO-022, VO-023, VO-024, VO-025, VO-026, VO-027, VO-028, VO-030, VO-031, VO-032, VO-033, VO-034, VO-040, VO-041, VO-042, VO-043, VO-044, VO-045, VO-046, VO-047, VO-048, VO-049, VO-050, VO-051, VO-052, VO-053, VO-054, VO-055  
-**Latest task:** VO-055 — Implement photo/document to catalogue extraction  
-**Next task:** VO-056 — Implement pending actions and confirmation cards  
-**Project status:** VYA PHOTO/DOCUMENT TO CATALOGUE EXTRACTION COMPLETED / FULL SUITE PASSING (125 TEST FILES, 1,509 TESTS) / BUILD PASSING
+**Completed tasks:** VO-000, VO-001, VO-002, VO-003, VO-004, VO-005, VO-006, VO-010, VO-011, VO-012, VO-013, VO-014, VO-015, VO-016, VO-017, VO-018, VO-019, VO-020, VO-021, VO-022, VO-023, VO-024, VO-025, VO-026, VO-027, VO-028, VO-030, VO-031, VO-032, VO-033, VO-034, VO-040, VO-041, VO-042, VO-043, VO-044, VO-045, VO-046, VO-047, VO-048, VO-049, VO-050, VO-051, VO-052, VO-053, VO-054, VO-055, VO-056  
+**Latest task:** VO-056 — Implement pending actions and confirmation cards  
+**Next task:** VO-057 — Connect Vya proposals to structured site generation  
+**Project status:** VYA PENDING ACTIONS & CONFIRMATION CARDS COMPLETED / FULL SUITE PASSING (126 TEST FILES, 1,517 TESTS) / BUILD PASSING
+
+## Task Report: VO-056 — Implement Pending Actions and Confirmation Cards
+
+- **Summary:** Implemented the approval-gated `PendingAction` lifecycle, mutation registry, atomic single-winner execution claim protocol, WCAG 2.2 AA mobile-first `<ConfirmationCard />` UI, and `ConversationOrchestrator` integration (`PRD FINAL v2 §6.3, §6.4, §6.11, §16, §17.1`, `ADR-007`, `ADR-024`, `ADR-031`, `ADR-035`).
+  1. **Typed PendingAction Contracts & FSM (`src/lib/ai/pending-actions/types.ts`, `card.ts`):** Defined `PendingActionRecord`, 9-state legal finite state machine (`proposed`, `awaiting_confirmation`, `confirmed`, `executing`, `completed`, `rejected`, `expired`, `failed`, `cancelled`) via `LEGAL_PENDING_ACTION_TRANSITIONS`, minor-unit currency formatting (`formatMinorCurrency`), tamper-evident SHA-256 payload digesting (`computePendingActionPayloadHash`), and confirmation card state projection (`projectConfirmationCardForState`).
+  2. **Approved Mutation Action Registry (`src/lib/ai/pending-actions/registry.ts`):** Registered 8 strict confirmation-required action types (`publish_site`, `update_catalogue_price`, `apply_catalogue_extraction`, `record_payment_verification`, `delete_catalogue_item`, `delete_business`, `send_whatsapp_broadcast`, `update_qr_destination`) with Zod input contracts, role/permission rules, sovereign-owner checks on `delete_business`, internal route checks on QR updates, and fail-closed BSP gate on `send_whatsapp_broadcast` (`ADR-008`).
+  3. **Explicit Confirmation Security, Concurrency & Idempotency (`src/lib/ai/pending-actions/service.ts`, `store.ts`):** Built `PendingActionService` blocking AI/tool self-approval (`confirmationSource !== "explicit_user_ui"` denied `403`), reloading actions strictly scoped to `workspaceId`+`businessId`, reauthenticating and re-authorizing confirming callers, verifying expiration (`410 ACTION_EXPIRED`) and payload hash integrity (`409`), acquiring single-winner atomic claims (`claimForExecution`), deduplicating idempotent proposals/replays, emitting audit logs via `recordAuditEvent()`, and failing closed (`501`) on unprovisioned production stores (`ADR-035`).
+  4. **Confirmation Card UI & Orchestrator Integration (`src/components/ai/confirmation-card.tsx`, `src/lib/ai/orchestrator/orchestrator.ts`, `src/lib/ai/index.ts`, `docs/DECISION_REGISTER.md`):** Built mobile-first accessible `<ConfirmationCard />` showing diff previews, verified/unverified financial impacts, warnings, expiry, and distinct Pending/Executing/Completed/Failed/Rejected states without premature success feedback, wired `proposePendingAction()` & `resolvePendingActionConfirmation()` into `ConversationOrchestrator`, and documented deferred `pending_actions` DB schema & RPC in `ADR-035`.
+- **Files created/modified:**
+  - `src/lib/ai/pending-actions/types.ts`
+  - `src/lib/ai/pending-actions/card.ts`
+  - `src/lib/ai/pending-actions/registry.ts`
+  - `src/lib/ai/pending-actions/store.ts`
+  - `src/lib/ai/pending-actions/service.ts`
+  - `src/lib/ai/pending-actions/index.ts`
+  - `src/components/ai/confirmation-card.tsx`
+  - `src/lib/ai/index.ts`
+  - `src/lib/ai/orchestrator/orchestrator.ts`
+  - `tests/unit/ai/pending-actions.test.tsx`
+  - `docs/TASK_BACKLOG.md`
+  - `docs/DECISION_REGISTER.md`
+  - `docs/CHANGELOG.md`
+  - `docs/PROGRESS.md`
+- **Verification:**
+  - Prettier check (all touched VO-056 TS/TSX files): exit code `0`.
+  - TypeScript (`node ./node_modules/typescript/bin/tsc --noEmit`): 0 errors (exit code `0`).
+  - ESLint (`cmd /c "node_modules\.bin\eslint.CMD ."`): 0 errors, 4 pre-existing `no-console` warnings in `scripts/build.mjs` (exit code `0`).
+  - Focused AI Vitest (`tests/unit/ai`): `15 passed (15)` files, `125 passed (125)` tests (incl. 8 multi-scenario tests covering all 22 `VO-056` criteria in `tests/unit/ai/pending-actions.test.tsx`; mocked Supabase/stores, exit code `0`).
+  - Full Vitest suite (`$env:CI="true"; node ./node_modules/vitest/vitest.mjs run --maxWorkers=2`): `126 passed (126)` files, `1,517 passed (1,517)` tests (exit code `0`, incl. `tests/unit/ci/cloudflare-validation.test.ts`).
+  - Production Next.js build (`node scripts/build.mjs`): succeeded cleanly (`41/41` static pages + dynamic `/api/vya/chat`, exit code `0`; OpenNext packaging targets Linux CI).
 
 ## Task Report: VO-055 — Implement Photo/Document to Catalogue Extraction
 
