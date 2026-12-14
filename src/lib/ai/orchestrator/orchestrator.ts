@@ -10,6 +10,11 @@ import {
   type SupportedLanguage,
 } from "../prompts/types";
 import {
+  CatalogueExtractionService,
+  type CatalogueExtractionDraftResult,
+  type CatalogueExtractionRequestInput,
+} from "../catalogue-extraction";
+import {
   ProposalGenerationService,
   type ProposalGenerationRequestInput,
   type ProposalGenerationResult,
@@ -47,6 +52,7 @@ export interface ConversationOrchestratorConfig {
   authorizer?: IConversationAuthorizer;
   toolRegistry?: ReadOnlyToolRegistry;
   proposalService?: ProposalGenerationService;
+  extractionService?: CatalogueExtractionService;
   supabase?: SupabaseClient<Database>;
 }
 
@@ -63,6 +69,7 @@ export class ConversationOrchestrator {
   private readonly authorizer?: IConversationAuthorizer;
   private readonly toolRegistry: ReadOnlyToolRegistry;
   private readonly proposalService: ProposalGenerationService;
+  private readonly extractionService: CatalogueExtractionService;
   private readonly supabase?: SupabaseClient<Database>;
 
   constructor(config: ConversationOrchestratorConfig = {}) {
@@ -82,6 +89,13 @@ export class ConversationOrchestrator {
         authorizer: this.authorizer,
         supabase: this.supabase,
       });
+    this.extractionService =
+      config.extractionService ??
+      new CatalogueExtractionService({
+        gateway: this.gateway,
+        authorizer: this.authorizer,
+        supabase: this.supabase,
+      });
   }
 
   getToolRegistry(): ReadOnlyToolRegistry {
@@ -90,6 +104,10 @@ export class ConversationOrchestrator {
 
   getProposalService(): ProposalGenerationService {
     return this.proposalService;
+  }
+
+  getExtractionService(): CatalogueExtractionService {
+    return this.extractionService;
   }
 
   /**
@@ -101,6 +119,20 @@ export class ConversationOrchestrator {
     signal?: AbortSignal,
   ): Promise<ProposalGenerationResult> {
     return this.proposalService.generateProposal(rawRequest, {
+      signal,
+      supabaseOverride: this.supabase,
+    });
+  }
+
+  /**
+   * Extracts draft catalogue items/prices from authorized business photos or documents
+   * without directly mutating live `catalogue_items` (`VO-055`).
+   */
+  async extractCatalogueFromMedia(
+    rawRequest: CatalogueExtractionRequestInput,
+    signal?: AbortSignal,
+  ): Promise<CatalogueExtractionDraftResult> {
+    return this.extractionService.extractDraftItems(rawRequest, {
       signal,
       supabaseOverride: this.supabase,
     });

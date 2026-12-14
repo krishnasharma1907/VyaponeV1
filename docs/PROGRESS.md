@@ -1,10 +1,41 @@
 # VyapOne Build Progress
 
 **Current phase:** P5 — Vya AI gateway and website builder (`IN_PROGRESS`)  
-**Completed tasks:** VO-000, VO-001, VO-002, VO-003, VO-004, VO-005, VO-006, VO-010, VO-011, VO-012, VO-013, VO-014, VO-015, VO-016, VO-017, VO-018, VO-019, VO-020, VO-021, VO-022, VO-023, VO-024, VO-025, VO-026, VO-027, VO-028, VO-030, VO-031, VO-032, VO-033, VO-034, VO-040, VO-041, VO-042, VO-043, VO-044, VO-045, VO-046, VO-047, VO-048, VO-049, VO-050, VO-051, VO-052, VO-053, VO-054  
-**Latest task:** VO-054 — Implement proposal generation  
-**Next task:** VO-055 — Implement photo/document to catalogue extraction  
-**Project status:** VYA PROPOSAL GENERATION COMPLETED / FULL SUITE PASSING (124 TEST FILES, 1,502 TESTS) / BUILD PASSING
+**Completed tasks:** VO-000, VO-001, VO-002, VO-003, VO-004, VO-005, VO-006, VO-010, VO-011, VO-012, VO-013, VO-014, VO-015, VO-016, VO-017, VO-018, VO-019, VO-020, VO-021, VO-022, VO-023, VO-024, VO-025, VO-026, VO-027, VO-028, VO-030, VO-031, VO-032, VO-033, VO-034, VO-040, VO-041, VO-042, VO-043, VO-044, VO-045, VO-046, VO-047, VO-048, VO-049, VO-050, VO-051, VO-052, VO-053, VO-054, VO-055  
+**Latest task:** VO-055 — Implement photo/document to catalogue extraction  
+**Next task:** VO-056 — Implement pending actions and confirmation cards  
+**Project status:** VYA PHOTO/DOCUMENT TO CATALOGUE EXTRACTION COMPLETED / FULL SUITE PASSING (125 TEST FILES, 1,509 TESTS) / BUILD PASSING
+
+## Task Report: VO-055 — Implement Photo/Document to Catalogue Extraction
+
+- **Summary:** Implemented the authorized, schema-validated, review-gated photo/document-to-catalogue extraction pipeline (`src/lib/ai/catalogue-extraction/`) wired through the provider-neutral `VO-050` AI Gateway and `ConversationOrchestrator` (`PRD FINAL v2 §5.2, §6.2, §6.4, §6.7, §15.6, §17.1`, `ADR-003`, `ADR-007`, `ADR-024`, `ADR-034`).
+  1. **Typed Input & Draft Output Contracts (`src/lib/ai/catalogue-extraction/types.ts`):** Defined `CatalogueExtractionRequestSchema` (authorized `mediaIds` or validated direct uploads up to 5 files / 10 MB across PNG, JPEG, WebP, HEIC, PDF, CSV) and `CatalogueExtractionDraftResultSchema` (`draftStatus: "draft_pending_human_review"`, `requiresHumanReview: true`, `liveCatalogueMutated: false`) with field-level `ExtractedFieldConfidence` (`extracted`, `partial`, `ambiguous`, `missing`, `requires_confirmation`).
+  2. **Pure-TypeScript Signature & Document Validator (`src/lib/ai/catalogue-extraction/validator.ts`):** Reused `@/lib/media/validation` (`detectMimeType`, `extractImageDimensions`, `sanitizeFilename`) and added HEIC (`ftyp`) inspection, PDF page-count bounds (`1..10`) and active-JS blocking, CSV HTML/script rejection, executable signature denial (`MZ`/`ELF`), oversized dimension denial (`>4096x4096`), and strict base64 decoding.
+  3. **Prompt Hardening & Factual Reconciler (`src/lib/ai/catalogue-extraction/prompt.ts`, `reconciler.ts`, `src/lib/ai/prompts/types.ts`):** Added `buildCatalogueExtractionPrompt()` (`vya.catalogue_extract.v1` + `vya.persona.v1` + 7 safety fragments fencing uploads in `<document>`) and `reconcileExtractedCatalogueItems()` enforcing integer minor-unit prices, distinguishing `mrpMinor` vs `sellingPriceMinor` vs `wholesale_price`/`purchase_cost`, stripping placeholder SKUs and hallucinated GST/HSN/stock claims, and flagging currency mismatches.
+  4. **Service, Draft Store & Orchestrator Wiring (`src/lib/ai/catalogue-extraction/service.ts`, `store.ts`, `src/lib/ai/orchestrator/orchestrator.ts`, `src/lib/ai/index.ts`, `docs/DECISION_REGISTER.md`):** Built `CatalogueExtractionService` enforcing `assertBusinessAccess()`, private/ready `media_items` scoping (`404`/`409`), provider-neutral gateway execution (`extract_from_image` for images, `chat` for documents), human review helper (`applyExtractionDraftReviewAction`), fail-closed `UnprovisionedDurableExtractionStore` (`501`), `ConversationOrchestrator.extractCatalogueFromMedia()`, and `ADR-034`.
+- **Files created/modified:**
+  - `src/lib/ai/catalogue-extraction/types.ts`
+  - `src/lib/ai/catalogue-extraction/validator.ts`
+  - `src/lib/ai/catalogue-extraction/prompt.ts`
+  - `src/lib/ai/catalogue-extraction/reconciler.ts`
+  - `src/lib/ai/catalogue-extraction/store.ts`
+  - `src/lib/ai/catalogue-extraction/service.ts`
+  - `src/lib/ai/catalogue-extraction/index.ts`
+  - `src/lib/ai/prompts/types.ts`
+  - `src/lib/ai/index.ts`
+  - `src/lib/ai/orchestrator/orchestrator.ts`
+  - `tests/unit/ai/catalogue-extraction.test.ts`
+  - `docs/TASK_BACKLOG.md`
+  - `docs/DECISION_REGISTER.md`
+  - `docs/CHANGELOG.md`
+  - `docs/PROGRESS.md`
+- **Verification:**
+  - Prettier check (all touched VO-055 TS files): exit code `0`.
+  - TypeScript (`node ./node_modules/typescript/bin/tsc --noEmit`): 0 errors (exit code `0`).
+  - ESLint (`cmd /c "node_modules\.bin\eslint.CMD ."`): 0 errors, 4 pre-existing `no-console` warnings in `scripts/build.mjs` (exit code `0`).
+  - Focused AI Vitest (`tests/unit/ai`): `14 passed (14)` files, `117 passed (117)` tests (incl. 7 multi-scenario test suites covering all 23 `VO-055` requirements in `tests/unit/ai/catalogue-extraction.test.ts`; mocked storage/providers, exit code `0`).
+  - Full Vitest suite (`$env:CI="true"; node ./node_modules/vitest/vitest.mjs run`): `125 passed (125)` files, `1,509 passed (1,509)` tests (exit code `0`, incl. `tests/unit/ci/cloudflare-validation.test.ts`).
+  - Production Next.js build (`node scripts/build.mjs`): succeeded cleanly (41/41 static pages + dynamic `/api/vya/chat`, exit code `0`; OpenNext packaging targets Linux CI).
 
 ## Task Report: VO-054 — Implement Proposal Generation
 

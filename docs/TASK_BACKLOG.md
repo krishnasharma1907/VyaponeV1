@@ -396,13 +396,13 @@
 
 **Status:** `DONE`
 
-### [ ] VO-055 — Implement photo/document to catalogue extraction
+### [x] VO-055 — Implement photo/document to catalogue extraction
 
 **Scope:** Extract draft items/services/prices from supported uploads; map fields and confidence/source to review UI.
 
 **Acceptance:** No extraction directly changes live data; unsupported/uncertain fields are flagged.
 
-**Status:** `NOT_STARTED`
+**Status:** `DONE`
 
 ### [ ] VO-056 — Implement pending actions and confirmation cards
 

@@ -12,6 +12,7 @@ export * from "./prompts";
 export * from "./eval";
 export * from "./tools";
 export * from "./proposals";
+export * from "./catalogue-extraction";
 export * from "./orchestrator";
 export * from "./adapters";
 export * from "./router";
