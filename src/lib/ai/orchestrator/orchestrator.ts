@@ -26,6 +26,11 @@ import {
   type ProposalGenerationRequestInput,
   type ProposalGenerationResult,
 } from "../proposals";
+import {
+  ProposalSiteGenerationService,
+  type GenerateSiteDraftFromProposalResult,
+  type ProposalSiteGenerationRequestInput,
+} from "../site-generation";
 import { getReadOnlyToolRegistry, type ReadOnlyToolRegistry } from "../tools/registry";
 import {
   MAX_TOOL_ROUNDS_PER_TURN,
@@ -61,6 +66,7 @@ export interface ConversationOrchestratorConfig {
   proposalService?: ProposalGenerationService;
   extractionService?: CatalogueExtractionService;
   pendingActionService?: PendingActionService;
+  siteGenerationService?: ProposalSiteGenerationService;
   supabase?: SupabaseClient<Database>;
 }
 
@@ -79,6 +85,7 @@ export class ConversationOrchestrator {
   private readonly proposalService: ProposalGenerationService;
   private readonly extractionService: CatalogueExtractionService;
   private readonly pendingActionService: PendingActionService;
+  private readonly siteGenerationService: ProposalSiteGenerationService;
   private readonly supabase?: SupabaseClient<Database>;
 
   constructor(config: ConversationOrchestratorConfig = {}) {
@@ -111,6 +118,12 @@ export class ConversationOrchestrator {
         authorizer: this.authorizer,
         supabase: this.supabase,
       });
+    this.siteGenerationService =
+      config.siteGenerationService ??
+      new ProposalSiteGenerationService({
+        supabase: this.supabase,
+        pendingActionStore: this.pendingActionService.getStore(),
+      });
   }
 
   getToolRegistry(): ReadOnlyToolRegistry {
@@ -127,6 +140,24 @@ export class ConversationOrchestrator {
 
   getPendingActionService(): PendingActionService {
     return this.pendingActionService;
+  }
+
+  getSiteGenerationService(): ProposalSiteGenerationService {
+    return this.siteGenerationService;
+  }
+
+  /**
+   * Translates an explicitly user-approved BusinessProposal into a validated VO-040/VO-041
+   * structured WebsiteConfiguration draft without publishing (`VO-057`).
+   */
+  async generateSiteDraftFromProposal(
+    rawRequest: ProposalSiteGenerationRequestInput,
+    supabaseOverride?: SupabaseClient<Database>,
+  ): Promise<GenerateSiteDraftFromProposalResult> {
+    return this.siteGenerationService.generateDraftFromProposal(
+      rawRequest,
+      supabaseOverride ?? this.supabase,
+    );
   }
 
   /**

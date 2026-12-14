@@ -8,6 +8,14 @@
 
 import { revalidatePath } from "next/cache";
 import { createServerSupabaseClient } from "@/lib/supabase/server";
+import { TenantAccessError } from "@/lib/auth/tenant-access";
+import { PendingActionPersistenceUnavailableError } from "@/lib/ai/pending-actions/store";
+import {
+  ProposalSiteGenerationError,
+  ProposalSiteGenerationService,
+  type GenerateSiteDraftFromProposalResult,
+  type ProposalSiteGenerationRequestInput,
+} from "@/lib/ai/site-generation";
 import {
   addCustomDomainInputSchema,
   getSiteVersionsQuerySchema,
@@ -67,7 +75,29 @@ import type {
   WebsiteConfiguration,
 } from "./types";
 
-function sanitizeError(error: unknown): { error: string; code?: string } {
+function sanitizeError(error: unknown): {
+  error: string;
+  code?: string;
+  validationErrors?: Record<string, string[]>;
+} {
+  if (error instanceof ProposalSiteGenerationError) {
+    const fieldErrors: Record<string, string[]> = {};
+    for (const issue of error.recoverableIssues) {
+      if (!fieldErrors[issue.path]) fieldErrors[issue.path] = [];
+      fieldErrors[issue.path].push(`${issue.message}. ${issue.suggestion}`);
+    }
+    return {
+      error: error.message,
+      code: error.code,
+      ...(Object.keys(fieldErrors).length > 0 ? { validationErrors: fieldErrors } : {}),
+    };
+  }
+  if (error instanceof PendingActionPersistenceUnavailableError) {
+    return { error: error.message, code: error.code };
+  }
+  if (error instanceof TenantAccessError) {
+    return { error: error.message, code: error.code };
+  }
   if (error instanceof WebsiteError) {
     return { error: error.message, code: error.code };
   }
@@ -177,6 +207,36 @@ export async function saveSiteDraftConfigurationAction(
     }
 
     const result = await saveSiteDraftConfiguration(supabase, user.id, parseResult.data);
+
+    revalidatePath("/dashboard/website");
+    revalidatePath("/workspace/clients");
+
+    return { success: true, data: result };
+  } catch (error) {
+    return { success: false, ...sanitizeError(error) };
+  }
+}
+
+/**
+ * Generates and atomically saves an unpublished draft configuration from an explicitly
+ * user-approved Vya AI proposal [VO-057].
+ */
+export async function generateSiteDraftFromProposalAction(
+  rawInput: ProposalSiteGenerationRequestInput,
+): Promise<WebsiteActionResult<GenerateSiteDraftFromProposalResult>> {
+  try {
+    const supabase = await createServerSupabaseClient();
+    const {
+      data: { user },
+      error: authError,
+    } = await supabase.auth.getUser();
+
+    if (authError || !user) {
+      return { success: false, error: "Authentication required", code: "UNAUTHENTICATED" };
+    }
+
+    const service = new ProposalSiteGenerationService({ supabase });
+    const result = await service.generateDraftFromProposal(rawInput, supabase);
 
     revalidatePath("/dashboard/website");
     revalidatePath("/workspace/clients");

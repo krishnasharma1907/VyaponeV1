@@ -95,6 +95,10 @@ export class PendingActionService {
     this.auditRecorder = config.auditRecorder ?? recordAuditEvent;
   }
 
+  getStore(): IPendingActionStore {
+    return this.store;
+  }
+
   async proposeAction(
     rawInput: ProposePendingActionInput,
     supabaseOverride?: SupabaseClient<Database>,

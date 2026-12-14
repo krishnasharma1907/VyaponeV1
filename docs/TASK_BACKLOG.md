@@ -412,13 +412,13 @@
 
 **Status:** `DONE`
 
-### [ ] VO-057 — Connect Vya proposals to structured site generation
+### [x] VO-057 — Connect Vya proposals to structured site generation
 
 **Scope:** Translate confirmed proposal into validated site JSON, select approved templates/blocks and create versioned draft.
 
 **Acceptance:** Vya creates only approved configuration; invalid output is rejected with recoverable feedback.
 
-**Status:** `NOT_STARTED`
+**Status:** `DONE`
 
 ### [ ] VO-058 — Implement per-business memory and safe context retrieval
 
