@@ -1,10 +1,47 @@
 # VyapOne Build Progress
 
-**Current phase:** P5 — Vya AI gateway and website builder (`IN_PROGRESS`)  
-**Completed tasks:** VO-000, VO-001, VO-002, VO-003, VO-004, VO-005, VO-006, VO-010, VO-011, VO-012, VO-013, VO-014, VO-015, VO-016, VO-017, VO-018, VO-019, VO-020, VO-021, VO-022, VO-023, VO-024, VO-025, VO-026, VO-027, VO-028, VO-030, VO-031, VO-032, VO-033, VO-034, VO-040, VO-041, VO-042, VO-043, VO-044, VO-045, VO-046, VO-047, VO-048, VO-049, VO-050, VO-051, VO-052, VO-053, VO-054, VO-055, VO-056, VO-057  
-**Latest task:** VO-057 — Connect Vya proposals to structured site generation  
-**Next task:** VO-058 — Implement per-business memory and safe context retrieval  
-**Project status:** VYA PROPOSAL-TO-SITE DRAFT GENERATION COMPLETED / FULL SUITE PASSING (127 TEST FILES, 1,536 TESTS) / BUILD PASSING
+**Current phase:** P5 — Vya AI gateway and website builder (`ALL_TASKS_DONE_PENDING_PHASE_GATE`)  
+**Completed tasks:** VO-000, VO-001, VO-002, VO-003, VO-004, VO-005, VO-006, VO-010, VO-011, VO-012, VO-013, VO-014, VO-015, VO-016, VO-017, VO-018, VO-019, VO-020, VO-021, VO-022, VO-023, VO-024, VO-025, VO-026, VO-027, VO-028, VO-030, VO-031, VO-032, VO-033, VO-034, VO-040, VO-041, VO-042, VO-043, VO-044, VO-045, VO-046, VO-047, VO-048, VO-049, VO-050, VO-051, VO-052, VO-053, VO-054, VO-055, VO-056, VO-057, VO-058  
+**Latest task:** VO-058 — Implement per-business memory and safe context retrieval  
+**Next task:** VO-060 — Implement catalogue and service management (following P5 gate review)  
+**Project status:** VYA PER-BUSINESS MEMORY & SAFE CONTEXT RETRIEVAL COMPLETED / FULL SUITE PASSING (128 TEST FILES, 1,549 TESTS) / BUILD PASSING
+
+## Task Report: VO-058 — Implement Per-Business Memory and Safe Context Retrieval
+
+- **Summary:** Implemented the server-only, tenant-isolated per-business memory capture, lifecycle management, and safe context retrieval system integrated cleanly into `VO-052` Conversation Orchestrator and `/dashboard/settings` (`PRD FINAL v2 §6.9, FR-19`, `ADR-007`, `ADR-024`, `ADR-031`, `ADR-036`).
+  1. **Memory Contracts, Sanitization & Prompt-Injection Protection (`src/lib/ai/memory/types.ts`, `sanitizer.ts`):** Defined strict Zod schemas (`ShopProfilePreferencesSchema`, `CaptureMemoryCandidateInputSchema`, `ApproveMemoryInputSchema`, `UpdateMemoryInputSchema`, `DeleteMemoryInputSchema`, `RetrieveMemoryContextInputSchema`) with bounded value lengths (`<= 500` chars) and full provenance/verification/lifecycle/expiry metadata. Implemented `inspectAndSanitizeMemoryCandidate()` rejecting API keys/passwords/tokens, PAN, Aadhaar, payment card/bank credentials, and multi-turn raw conversation logs, masking embedded customer phone/email PII (`maskPhoneNumber`, `maskEmailAddress`), normalizing keys for deduplication, and serializing retrieved memory strictly as untrusted fenced `<document>` blocks (`serializeRetrievedMemoryAsUntrustedContext`) with XML breakout escaping.
+  2. **Persistence Port & Fail-Closed Guard (`src/lib/ai/memory/store.ts`, `docs/DECISION_REGISTER.md`):** Created `IMemoryStore` persistence port, fail-closed `UnprovisionedDurableMemoryStore` (`501 MEMORY_PERSISTENCE_SCHEMA_REQUIRED` per `ADR-031`/`ADR-036`), and `@internal InMemoryBusinessMemoryStore` test harness enforcing `workspaceId`+`businessId` scoping, deduplication, conflicting-fact detection (`conflictWithMemoryIds`), mutex-serialized concurrent writes, optimistic `version` locking, and permanent exclusion of soft-deleted entries.
+  3. **Safe Context Retrieval & Service Lifecycle (`src/lib/ai/memory/retriever.ts`, `service.ts`, `actions.ts`, `index.ts`):** Built deterministic `retrieveRelevantMemories()` filtering deleted/rejected/expired/unverified/`ai_inferred`/`temporary_context` entries, excluding internal owner notes (`operational_fact`, `customer_pattern`, `conversation_summary`) on `whatsapp_customer` / `customer` scopes, detecting contradictions against authoritative DB facts (`authoritativeBusiness`) so stale memory never overrides live DB/tools, and returning empty items instead of padding irrelevant context. Built `BusinessMemoryService` enforcing `assertBusinessAccess` (`business:update_profile` for inspect/capture/confirm/edit/forget; `business:view` for context retrieval), blocking AI/tool self-approval (`403 INVALID_APPROVAL_SOURCE`), logging redacted audit events (`ai.memory.*`, `ai.shop_profile.updated`), and wrapping authenticated `"use server"` actions.
+  4. **Orchestrator & Settings UI Integration (`src/lib/ai/orchestrator/orchestrator.ts`, `context-assembler.ts`, `src/lib/ai/index.ts`, `src/components/ai/business-memory-controls.tsx`, `src/app/(owner)/dashboard/settings/page.tsx`):** Integrated memory retrieval into `ConversationOrchestrator.handleTurn` & `handleTurnStream` with graceful chat fallback when durable persistence is unprovisioned, injected precedence notices + fenced memory blocks + `shopProfile.addressForm` into `ContextAssembler`, and added compact WCAG 2.2 AA Emerald/Marigold `<BusinessMemoryControls />` on `/dashboard/settings`.
+- **Files created/modified:**
+  - `src/lib/ai/memory/types.ts`
+  - `src/lib/ai/memory/sanitizer.ts`
+  - `src/lib/ai/memory/store.ts`
+  - `src/lib/ai/memory/retriever.ts`
+  - `src/lib/ai/memory/service.ts`
+  - `src/lib/ai/memory/actions.ts`
+  - `src/lib/ai/memory/index.ts`
+  - `src/lib/ai/index.ts`
+  - `src/lib/ai/orchestrator/context-assembler.ts`
+  - `src/lib/ai/orchestrator/orchestrator.ts`
+  - `src/components/ai/business-memory-controls.tsx`
+  - `src/app/(owner)/dashboard/settings/page.tsx`
+  - `tests/unit/ai/memory.test.tsx`
+  - `docs/TASK_BACKLOG.md`
+  - `docs/DECISION_REGISTER.md`
+  - `docs/CHANGELOG.md`
+  - `docs/PROGRESS.md`
+- **Verification:**
+  - Prettier check (all touched VO-058 TS/TSX files): exit code `0`.
+  - TypeScript (`node ./node_modules/typescript/bin/tsc --noEmit`): 0 errors (exit code `0`).
+  - ESLint (`cmd /c "pnpm run lint"`): 0 errors, 4 pre-existing `no-console` warnings in `scripts/build.mjs` (exit code `0`).
+  - Focused VO-058 Vitest (`tests/unit/ai/memory.test.tsx`): `1 passed (1)` file, `13 passed (13)` tests (mocked Supabase/stores, exit code `0`).
+  - AI, Security, Auth & Business Regression Vitest (`tests/unit/ai`, `tests/unit/security`, `tests/unit/auth`, `tests/unit/businesses`): `38 passed (38)` files, `470 passed (470)` tests (exit code `0`).
+  - Full Vitest suite (`$env:CI="true"; node ./node_modules/vitest/vitest.mjs run --maxWorkers=2 --silent --reporter=basic`): `128 passed (128)` files, `1,549 passed (1,549)` tests (exit code `0`, incl. `tests/unit/ci/cloudflare-validation.test.ts`).
+  - Production Next.js build (`node scripts/build.mjs`): succeeded cleanly (`41/41` static pages incl. `/dashboard/settings` + dynamic routes `/api/vya/chat`, etc., exit code `0`; OpenNext packaging targets Linux CI).
+- **Database & Infrastructure Limitations:**
+  - Durable PostgreSQL `business_memories` and `business_shop_profiles` tables/RPCs (`ADR-031`, `ADR-036`) are not yet provisioned; durable capture/update/delete/inspect operations fail closed (`501 MEMORY_PERSISTENCE_SCHEMA_REQUIRED`) in production while Vya chat orchestration falls back gracefully to live DB/tools without crashing.
+  - All tests exercise mocked Supabase clients, in-memory test stores, and JSDOM rather than live PostgreSQL RLS execution, live AI inference, or live Cloudflare Worker deployment.
 
 ## Task Report: VO-057 — Connect Vya Proposals to Structured Site Generation
 

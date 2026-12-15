@@ -420,13 +420,13 @@
 
 **Status:** `DONE`
 
-### [ ] VO-058 — Implement per-business memory and safe context retrieval
+### [x] VO-058 — Implement per-business memory and safe context retrieval
 
 **Scope:** Add editable shop profile, rolling summaries and learned facts with provenance, retention and owner controls.
 
 **Acceptance:** Memory is tenant-isolated, inspectable/deletable and never used as source of truth for current stock/prices.
 
-**Status:** `NOT_STARTED`
+**Status:** `DONE`
 
 ## P6 — Shared business operations engine
 

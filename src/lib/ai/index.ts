@@ -15,6 +15,7 @@ export * from "./proposals";
 export * from "./catalogue-extraction";
 export * from "./pending-actions";
 export * from "./site-generation";
+export * from "./memory";
 export * from "./orchestrator";
 export * from "./adapters";
 export * from "./router";

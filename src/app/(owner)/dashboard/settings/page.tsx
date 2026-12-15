@@ -2,6 +2,7 @@ import React from "react";
 import type { Metadata } from "next";
 import Link from "next/link";
 import { BusinessProfileForm } from "@/components/businesses/business-profile-form";
+import { BusinessMemoryControls } from "@/components/ai/business-memory-controls";
 import {
   Card,
   CardHeader,
@@ -111,6 +112,9 @@ export default function OwnerSettingsPage() {
         currentUserRole="owner"
         isSovereignOwner={true}
       />
+
+      {/* Vya AI Per-Business Memory & Preferences Control Card (VO-058) */}
+      <BusinessMemoryControls businessId={defaultBusiness.id} canManage={true} />
 
       {/* Merchant Bank Settlement UPI VPA Card */}
       <Card variant="default">

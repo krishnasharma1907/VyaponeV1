@@ -31,6 +31,7 @@ import {
   type GenerateSiteDraftFromProposalResult,
   type ProposalSiteGenerationRequestInput,
 } from "../site-generation";
+import { BusinessMemoryService, type IMemoryStore } from "../memory";
 import { getReadOnlyToolRegistry, type ReadOnlyToolRegistry } from "../tools/registry";
 import {
   MAX_TOOL_ROUNDS_PER_TURN,
@@ -67,6 +68,8 @@ export interface ConversationOrchestratorConfig {
   extractionService?: CatalogueExtractionService;
   pendingActionService?: PendingActionService;
   siteGenerationService?: ProposalSiteGenerationService;
+  memoryService?: BusinessMemoryService;
+  memoryStore?: IMemoryStore;
   supabase?: SupabaseClient<Database>;
 }
 
@@ -86,6 +89,7 @@ export class ConversationOrchestrator {
   private readonly extractionService: CatalogueExtractionService;
   private readonly pendingActionService: PendingActionService;
   private readonly siteGenerationService: ProposalSiteGenerationService;
+  private readonly memoryService: BusinessMemoryService;
   private readonly supabase?: SupabaseClient<Database>;
 
   constructor(config: ConversationOrchestratorConfig = {}) {
@@ -124,6 +128,13 @@ export class ConversationOrchestrator {
         supabase: this.supabase,
         pendingActionStore: this.pendingActionService.getStore(),
       });
+    this.memoryService =
+      config.memoryService ??
+      new BusinessMemoryService({
+        store: config.memoryStore,
+        authorizer: this.authorizer,
+        supabase: this.supabase,
+      });
   }
 
   getToolRegistry(): ReadOnlyToolRegistry {
@@ -144,6 +155,10 @@ export class ConversationOrchestrator {
 
   getSiteGenerationService(): ProposalSiteGenerationService {
     return this.siteGenerationService;
+  }
+
+  getMemoryService(): BusinessMemoryService {
+    return this.memoryService;
   }
 
   /**
@@ -338,6 +353,18 @@ export class ConversationOrchestrator {
       signal,
     });
 
+    const retrievedMemory = await this.memoryService.retrieveSafeContextForActor({
+      actor,
+      query: validated.userMessage,
+      channel: validated.channel,
+      authoritativeBusiness: {
+        businessName: actor.businessName,
+        city: actor.city,
+        preferredLanguage: actor.preferredLanguage,
+      },
+      fallbackOnStoreError: true,
+    });
+
     const allowedTools =
       validated.toolCalls && validated.toolCalls.length > 0
         ? this.toolRegistry.listAllowedTools(actor.effectiveRole, validated.channel)
@@ -348,6 +375,7 @@ export class ConversationOrchestrator {
       request: validated,
       storedTurns: persistedTurns,
       storedSummary: conversation?.summary ?? null,
+      retrievedMemory,
       toolResults,
       allowedTools,
     });
@@ -438,6 +466,18 @@ export class ConversationOrchestrator {
       signal: externalSignal,
     });
 
+    const retrievedMemory = await this.memoryService.retrieveSafeContextForActor({
+      actor,
+      query: validated.userMessage,
+      channel: validated.channel,
+      authoritativeBusiness: {
+        businessName: actor.businessName,
+        city: actor.city,
+        preferredLanguage: actor.preferredLanguage,
+      },
+      fallbackOnStoreError: true,
+    });
+
     const allowedTools =
       validated.toolCalls && validated.toolCalls.length > 0
         ? this.toolRegistry.listAllowedTools(actor.effectiveRole, validated.channel)
@@ -448,6 +488,7 @@ export class ConversationOrchestrator {
       request: validated,
       storedTurns: persistedTurns,
       storedSummary: conversation?.summary ?? null,
+      retrievedMemory,
       toolResults,
       allowedTools,
     });
